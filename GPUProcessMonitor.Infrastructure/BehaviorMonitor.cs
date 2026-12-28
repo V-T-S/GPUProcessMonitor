@@ -32,6 +32,19 @@ public sealed class BehaviorMonitor : IDisposable
     private readonly bool allowJournal;
     private readonly string folder;
     private HashSet<string> restricted = new(StringComparer.OrdinalIgnoreCase);
+    // Repeats within this time belong to the alert that was already raised.
+    private const long Quiet = 5 * 60000;
+    private const int MostPerMinute = 20;
+    private static readonly string? UserSid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
+    private readonly Dictionary<(Guid Rule, int Pid, string Target), long> ruleSeen = [];
+    private readonly Dictionary<(Guid Rule, int Pid), (long Since, int Count)> ruleBudget = [];
+    private volatile AlertWatch watch = new([]);
+    private long lastStarts;
+    /// <summary>The alert rules that are on. They never block anything.</summary>
+    public void Use(IEnumerable<AlertRule> rules) => watch = new(rules, UserSid);
+    /// <summary>File and registry events reach this monitor.</summary>
+    public bool SeesResources => coverage.Any(c => (c.Key is "sysmon" or "security") && c.Value.Contains(": subscribed") ||
+        c.Key == "kernel" && c.Value.Contains("Subscribed: process, thread, image, allocation, file, registry"));
     public long AlertCount => Interlocked.Read(ref alertCount);
     public long Dropped => Interlocked.Read(ref dropped);
     public BehaviorOptions Options => options;
@@ -90,8 +103,9 @@ public sealed class BehaviorMonitor : IDisposable
                 catch (Exception) { Interlocked.Increment(ref dropped); }
             };
             watchers.Add(watcher);
-            watcher.Enabled = true;
+            // Set first: a refused subscription can be reported while it is being enabled.
             coverage[key] = channel + ": subscribed; enabled event types depend on Windows/provider configuration.";
+            watcher.Enabled = true;
         }
         catch (Exception ex) { coverage[key] = channel + ": unavailable (" + ex.GetType().Name + ")."; }
     }
@@ -104,6 +118,7 @@ public sealed class BehaviorMonitor : IDisposable
             foreach (var p in ram.Processes) byPid[p.Key.Pid] = new(p.Key, p.Name, p.Path);
         foreach (var p in sample.Network.Concat(sample.Adapters.SelectMany(a => a.Processes))) byPid[p.Info.Key.Pid] = p.Info;
         identities = byPid;
+        ObserveStarts(sample, byPid);
         if (options.Enabled(OperationCategory.CpuSystem) && Environment.TickCount64 >= nextCpu && sample.Ram is { } system)
         {
             nextCpu = Environment.TickCount64 + 15000;
@@ -115,10 +130,16 @@ public sealed class BehaviorMonitor : IDisposable
             }
         }
         if (!options.Enabled(OperationCategory.Network)) return;
+        var alertRules = watch;
         foreach (var p in sample.Network)
             foreach (var peer in p.Peers)
             {
                 if (!System.Net.IPAddress.TryParse(peer.Ip, out var ip)) continue;
+                if (alertRules.Network && p.Info.Key.Pid != Environment.ProcessId)
+                    foreach (var rule in alertRules.Connection(ip, p.Info.Name, p.Info.Path))
+                        Raise(rule, p.Info.Key.Pid, rule.Kind == AlertKind.Address ? ip.ToString() : "", () => Identify(sample.Timestamp, p.Info.Key.Pid, p.Info.Name,
+                            OperationCategory.Network, "Network snapshot", "Connection to a watched " + (rule.Kind == AlertKind.Address ? "address" : "program's network"),
+                            $"Protocol={peer.Protocol}; Remote={ip}; Port={peer.Port}"));
                 lock (gate)
                 {
                     if (!restricted.Contains(ip.ToString())) continue;
@@ -132,6 +153,45 @@ public sealed class BehaviorMonitor : IDisposable
                     "Network snapshot", "Restricted destination", $"Protocol={peer.Protocol}; Remote={ip}; Port={peer.Port}") with
                     { Severity = "High", Reason = "Observed endpoint matches restricted-IP policy. This is not proof of malicious transfer." });
             }
+    }
+
+    // Works without administrator access. A program that ends between two readings can be missed.
+    private void ObserveStarts(Snapshot sample, Dictionary<int, ProcessInfo> now)
+    {
+        if (sample.Ram == null) return;
+        long after = lastStarts;
+        lastStarts = Math.Max(after == 0 ? sample.Timestamp.UtcDateTime.ToFileTimeUtc() : after, now.Values.Max(p => p.Key.CreatedFileTime ?? 0));
+        // Programs that already run at the first reading did not start now.
+        if (after == 0) return;
+        var rules = watch;
+        if (!rules.Starting || !options.Enabled(OperationCategory.ProcessThread)) return;
+        foreach (var p in now.Values)
+            if (p.Key.CreatedFileTime is long created && created > after && p.Key.Pid != Environment.ProcessId)
+                foreach (var rule in rules.Start(p.Name, p.Path))
+                    Raise(rule, p.Key.Pid, "", () => Identify(sample.Timestamp, p.Key.Pid, p.Name, OperationCategory.ProcessThread, "Process list", "Program started",
+                        $"Started={DateTime.FromFileTimeUtc(created):O}" + (p.Path == null ? "; Location could not be read" : "; Path=" + BehaviorRules.Metadata(p.Path))));
+    }
+
+    /// <summary>Records one alert for something that goes on, and not one for every reading.</summary>
+    private void Raise(AlertRule rule, int pid, string target, Func<OperationEvent> describe, string? path = null)
+    {
+        lock (gate)
+        {
+            long now = Environment.TickCount64;
+            var key = (rule.Id, pid, target);
+            bool again = ruleSeen.TryGetValue(key, out long last) && now - last < Quiet;
+            if (!again && ruleSeen.Count >= 4096)
+                foreach (var old in ruleSeen.OrderBy(p => p.Value).Take(2048).Select(p => p.Key).ToArray()) ruleSeen.Remove(old);
+            ruleSeen[key] = now;
+            if (again) return;
+            // One busy program must not push every other alert out of the list.
+            var spent = ruleBudget.GetValueOrDefault((rule.Id, pid));
+            if (now - spent.Since > 60000) spent = (now, 0);
+            if (ruleBudget.Count >= 4096) ruleBudget.Clear();
+            ruleBudget[(rule.Id, pid)] = (spent.Since, spent.Count + 1);
+            if (spent.Count >= MostPerMinute) { Interlocked.Increment(ref dropped); return; }
+        }
+        Publish(describe() with { Severity = rule.Kind == AlertKind.Address ? "High" : "Review", Reason = rule.Reason, Path = BehaviorRules.ProgramPath(path) });
     }
 
     private OperationEvent Identify(DateTimeOffset time, int pid, string? suppliedName, OperationCategory category,
@@ -209,7 +269,10 @@ public sealed class BehaviorMonitor : IDisposable
             // Existing collectors retain byte rates. Do not duplicate every network packet event.
             if (c == OperationCategory.Network && !name.Contains("Connect", StringComparison.OrdinalIgnoreCase) &&
                 !name.Contains("Disconnect", StringComparison.OrdinalIgnoreCase) && !name.Contains("Accept", StringComparison.OrdinalIgnoreCase)) return;
-            if (c == OperationCategory.None || e.ProcessID <= 0 || e.ProcessID == Environment.ProcessId || !Accept(c)) return;
+            if (c == OperationCategory.None || e.ProcessID <= 0 || e.ProcessID == Environment.ProcessId) return;
+            // Alert rules see every event, also those above the recording limit.
+            if (options.Enabled(c) && Volatile.Read(ref disposed) == 0) MatchKernel(e, c, name);
+            if (!Accept(c)) return;
             string[] fields = ["ProcessID", "ThreadID", "ParentID", "ImageFileName", "FileName", "KeyName",
                 "BaseAddress", "Base", "Address", "VirtualAddress", "RegionSize", "AllocSize", "Size", "Flags", "Status", "Protect", "Protection", "Type",
                 "ImageBase", "ImageSize", "TransferSize", "daddr", "dport", "saddr", "sport"];
@@ -235,6 +298,40 @@ public sealed class BehaviorMonitor : IDisposable
             Publish(BehaviorRules.Assess(observed, target, null, null, options));
         }
         catch (Exception) { Interlocked.Increment(ref dropped); }
+    }
+
+    private void MatchKernel(TraceEvent e, OperationCategory c, string name)
+    {
+        var rules = watch;
+        string? Field(params string[] fields)
+        {
+            foreach (string field in fields)
+                if (Array.IndexOf(e.PayloadNames, field) is >= 0 and var at && Convert.ToString(e.PayloadValue(at), CultureInfo.InvariantCulture) is { Length: > 0 } text) return text;
+            return null;
+        }
+        var known = identities.GetValueOrDefault(e.ProcessID);
+        void Alert(AlertRule rule, string target, string? program, string operation, string evidence, string? path = null) =>
+            Raise(rule, e.ProcessID, target, () => Identify(new DateTimeOffset(e.TimeStamp), e.ProcessID, program, c, "Windows kernel ETW", operation, evidence), path);
+        if (c is OperationCategory.File or OperationCategory.Registry)
+        {
+            if (!rules.Resources || Field("FileName", "KeyName") is not { } used) return;
+            string path = AlertRule.Normalize(DevicePaths.ToDrive(used), UserSid);
+            foreach (var rule in rules.Resource(path))
+                Alert(rule, path.ToUpperInvariant(), null, name, (c == OperationCategory.File ? "FileName=" : "KeyName=") + BehaviorRules.Metadata(path));
+        }
+        else if (c == OperationCategory.Network && rules.Network && name.Contains("Connect", StringComparison.OrdinalIgnoreCase) &&
+            !name.Contains("Disconnect", StringComparison.OrdinalIgnoreCase) && System.Net.IPAddress.TryParse(Field("daddr"), out var ip))
+            foreach (var rule in rules.Connection(ip, known?.Name, known?.Path))
+                Alert(rule, rule.Kind == AlertKind.Address ? AlertRule.Plain(ip).ToString() : "", null, name, $"Remote={ip}; Port={Field("dport")}");
+        else if (c == OperationCategory.ProcessThread && rules.Starting && e.TaskName == "Process" && name.EndsWith("/Start", StringComparison.Ordinal))
+        {
+            string? image = Field("KernelImageFileName", "ImageFileName");
+            string? path = image == null ? null : DevicePaths.ToDrive(image);
+            if (path != null && !Path.IsPathFullyQualified(path)) path = null;
+            string? program = image == null ? null : Path.GetFileName(image);
+            foreach (var rule in rules.Start(program, path))
+                Alert(rule, "", program, "Program started", path == null ? "Location could not be read" : "Path=" + BehaviorRules.Metadata(path), path);
+        }
     }
 
     private static string AuditOperation(string provider, int id) => (provider, id) switch
@@ -276,7 +373,7 @@ public sealed class BehaviorMonitor : IDisposable
         var xml = XDocument.Parse(record.ToXml());
         // Allowlist metadata; NEVER persist Raw XML, command lines, message bodies, raw registry data or certificate secrets.
         HashSet<string> permitted = new(StringComparer.OrdinalIgnoreCase) {
-            "ProcessId","SourceProcessId","TargetProcessId","NewProcessId","Image","SourceImage","TargetImage",
+            "ProcessId","SourceProcessId","TargetProcessId","NewProcessId","NewProcessName","Image","SourceImage","TargetImage",
             "ParentProcessId","ProcessGuid","SourceProcessGuid","TargetProcessGuid","GrantedAccess","StartAddress",
             "ImageLoaded","TargetFilename","TargetObject","ObjectName","ObjectType","AccessMask","AccessList",
             "ClientProcessId","CountOfCredentialsReturned","ReadOperation","ReturnCode","Application","DestinationIp","DestinationAddress","DestinationPort","DestAddress","DestPort",
@@ -288,12 +385,14 @@ public sealed class BehaviorMonitor : IDisposable
                 data[name] = d.Value;
         string? Get(params string[] keys) => keys.Select(k => data.GetValueOrDefault(k)).FirstOrDefault(v => !string.IsNullOrEmpty(v));
         if (key == "security" && (eventId is 4656 or 4663 or 4670) && Get("ObjectType") == "Key") c = OperationCategory.Registry;
-        if (!Accept(c, audit: true)) return;
+        if (!options.Enabled(c) || Volatile.Read(ref disposed) != 0) return;
         int pid = BehaviorRules.TryMask(Get("SourceProcessId","NewProcessId","ClientProcessId","ProcessId"), out uint p) && p <= int.MaxValue ? (int)p : 0;
         // The event emitter PID is not necessarily the subject. Do not assign system/service records to it.
         if (pid == Environment.ProcessId) return;
-        string? image = Get("SourceImage","Image","Application");
+        string? image = Get("SourceImage","Image","Application","NewProcessName");
         string? nameOnly = image == null ? null : Path.GetFileName(image.Replace('\\','/'));
+        MatchRecord(key, eventId, c, record, pid, image, nameOnly, Get, channel);
+        if (!Accept(c, audit: true)) return;
         var e = Identify(record.TimeCreated is DateTime t ? new DateTimeOffset(t) : DateTimeOffset.UtcNow,
             pid, nameOnly, c, record.ProviderName ?? channel, AuditOperation(key, eventId),
             string.Join("; ", data.Select(x => x.Key + "=" + BehaviorRules.Metadata(x.Value))), channel, record.RecordId);
@@ -307,6 +406,28 @@ public sealed class BehaviorMonitor : IDisposable
             e = e with { Severity = "Review", Reason = "Windows Filtering Platform reported a blocked connection; review the existing firewall policy." };
         if (e.Alert) e = e with { Path = BehaviorRules.ProgramPath(image) };
         Publish(e);
+    }
+
+    private void MatchRecord(string key, int id, OperationCategory c, EventRecord record, int pid, string? image, string? name, Func<string[], string?> get, string channel)
+    {
+        var rules = watch;
+        string? path = image == null ? null : DevicePaths.ToDrive(image);
+        if (path != null && !Path.IsPathFullyQualified(path)) path = null;
+        void Alert(AlertRule rule, string target, string evidence) => Raise(rule, pid, target, () => Identify(
+            record.TimeCreated is DateTime t ? new DateTimeOffset(t) : DateTimeOffset.UtcNow, pid, name, c, record.ProviderName ?? channel,
+            AuditOperation(key, id), evidence, channel, record.RecordId), path);
+        if (rules.Starting && (key, id) is ("sysmon", 1) or ("security", 4688))
+            foreach (var rule in rules.Start(name, path)) Alert(rule, "", "Path=" + BehaviorRules.Metadata(path ?? image));
+        // The firewall also reports connections that come in. Only outgoing ones count here.
+        else if (rules.Network && ((key, id) is ("sysmon", 3) || (key, id) is ("security", 5156) && get(["Direction"]) == "%%14593") &&
+            System.Net.IPAddress.TryParse(get(["DestinationIp", "DestinationAddress", "DestAddress"]), out var ip))
+            foreach (var rule in rules.Connection(ip, name, path))
+                Alert(rule, rule.Kind == AlertKind.Address ? AlertRule.Plain(ip).ToString() : "", $"Remote={ip}; Port={get(["DestinationPort", "DestPort"])}");
+        else if (rules.Resources && c is OperationCategory.File or OperationCategory.Registry && get(["TargetFilename", "TargetObject", "ObjectName"]) is { } used)
+        {
+            string target = AlertRule.Normalize(DevicePaths.ToDrive(used), UserSid);
+            foreach (var rule in rules.Resource(target)) Alert(rule, target.ToUpperInvariant(), "ObjectName=" + BehaviorRules.Metadata(target));
+        }
     }
 
     private async Task WriteJournal()

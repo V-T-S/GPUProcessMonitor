@@ -56,7 +56,7 @@ public sealed partial class Dashboard
         {
             if (WindowState == FormWindowState.Minimized && preferences.TrayOnMinimize && tray.Visible) Hide();
         };
-        tray.BalloonTipClicked += (_, _) => RestoreWindow();
+        tray.BalloonTipClicked += (_, _) => { if (modern) OpenAnnounced(); else RestoreWindow(); };
         FormClosing += (_, _) =>
         {
             try { settingsFile?.Save(CurrentPreferences()); }
@@ -284,6 +284,7 @@ public sealed partial class Dashboard
     {
         if (!tray.Visible) return;
         string text = string.Join(Environment.NewLine, alerts.Check(data, preferences));
+        if (text.Length > 0) openAlerts = false;
         if (text.Length > 0) tray.ShowBalloonTip(5000, "GPU alert", text, ToolTipIcon.Warning);
     }
 }

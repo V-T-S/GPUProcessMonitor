@@ -312,6 +312,17 @@ internal sealed class ActivityScreen : TableLayoutPanel
 
     public ProcessKey? Subject => process;
 
+    /// <summary>All processes with an alert for this reason.</summary>
+    public void ShowAlerts(string reason)
+    {
+        FocusProcess(null);
+        syncing = true;
+        alertsOnly.Checked = true;
+        search.Text = reason;
+        syncing = false;
+        Present();
+    }
+
     public void FocusProcess(ProcessKey? key)
     {
         process = key;

@@ -136,6 +136,7 @@ public sealed partial class Dashboard
         Add("Activity", p => OpenBehavior(p.Info.Key));
         Add("Connections", p => ShowPeers($"pid:{p.Info.Key.Pid}"));
         Add("Show on map", p => ShowMap(p.Info.Key));
+        Add("Alert me…", p => NewAlert(AlertKind.Connects, p.Info.Path ?? p.Info.Name));
         Add("Copy PID", p => Clipboard.SetText(p.Info.Key.Pid.ToString()));
         Add("Copy path", p => Clipboard.SetText(p.Info.Path!), Known);
         Add("Open location", OpenLocation, Known);
@@ -251,7 +252,9 @@ public sealed partial class Dashboard
         Add("Block network…", () => { }, false, ButtonLook.Danger);
         Add("End process…", () => Change(new GpuProcess(new(item.Key, item.Name, item.Path), null, null, []), null, false),
             ProcessActions.Allowed(item.Key), ButtonLook.Danger);
-        Add("Alert only", () => { }, false);
+        bool watched = AlertsOn(item.Name, item.Path);
+        Add(watched ? "Alert is on" : "Alert only", () => AlertOnly(item.Name, item.Path), !watched);
+        hints.SetToolTip(buttons.Controls[^1], "Tells you when this program connects to the network. It blocks nothing. Change it under Rules.");
         Add("Investigate", () => OpenBehavior(item.Key), true, ButtonLook.Primary);
         row.Controls.Add(buttons);
         return row;

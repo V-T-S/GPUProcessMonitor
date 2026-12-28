@@ -94,25 +94,38 @@ internal sealed class MonitoringOptions : TableLayoutPanel
     private static TextBox Box() => new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = Theme.Panel, ForeColor = Ink,
         BorderStyle = BorderStyle.FixedSingle };
 
-    public MonitoringOptions(BehaviorOptions options)
+    private readonly BehaviorOptions old;
+
+    /// <param name="lists">The classic window edits the restricted lists here. The new window has alert rules instead.</param>
+    public MonitoringOptions(BehaviorOptions options, bool lists = true)
     {
+        old = options;
         Dock = DockStyle.Fill;
         ColumnCount = 1;
         ColumnStyles.Add(new(SizeType.Percent, 100));
-        foreach (float h in new[] { 30f, -1, 34, 34, 28, 60, 28, 60 }) RowStyles.Add(new(h < 0 ? SizeType.Percent : SizeType.Absolute, Math.Abs(h)));
+        foreach (float h in lists ? new[] { 30f, -1, 34, 34, 28, 60, 28, 60 } : [30f, 150, 34, 34, -1]) RowStyles.Add(new(h < 0 ? SizeType.Percent : SizeType.Absolute, Math.Abs(h)));
         RowCount = RowStyles.Count;
         foreach (var (value, name) in ActivityTools.Categories) categories.Items.Add(name, options.Enabled(value));
         persist.Checked = options.Persist;
         auto.Checked = options.AutomaticProtection;
+        if (!lists)
+        {
+            categories.MultiColumn = true;
+            categories.ColumnWidth = LogicalToDeviceUnits(270);
+            categories.BorderStyle = BorderStyle.None;
+            persist.Text = "Keep activity history on this PC (up to 64 MiB; no passwords or contents)";
+        }
+        if (!lists) auto.Text = "Automatic Defender scan of a program after a high alert (at most one every 10 minutes; may quarantine files)";
         ips.Text = options.RestrictedIps;
         resources.Text = options.RestrictedResources;
         ips.AccessibleName = "Restricted destination IPs";
         resources.AccessibleName = "Restricted resource paths";
         foreach (Control c in new Control[] { categories, ips, resources }) ThemedGrid.DarkScroll(c);
-        Controls.Add(Theme.Label("Categories (capture filter applied at runtime)", 11, true));
+        Controls.Add(Theme.Label(lists ? "Categories (capture filter applied at runtime)" : "What to monitor", 11, true));
         Controls.Add(categories);
         Controls.Add(persist);
         Controls.Add(auto);
+        if (!lists) return;
         Controls.Add(Theme.Label("Restricted destination IPs (comma or line separated; alerts, not firewall blocks)", 9));
         Controls.Add(ips);
         Controls.Add(Theme.Label("Restricted resource paths (as reported by provider; one per line)", 9));
@@ -120,5 +133,5 @@ internal sealed class MonitoringOptions : TableLayoutPanel
     }
 
     public BehaviorOptions Read() => new(categories.CheckedIndices.Cast<int>().Aggregate(OperationCategory.None,
-        (all, i) => all | ActivityTools.Categories[i].Value), persist.Checked, auto.Checked, ips.Text, resources.Text);
+        (all, i) => all | ActivityTools.Categories[i].Value), persist.Checked, auto.Checked, Controls.Contains(ips) ? ips.Text : old.RestrictedIps, Controls.Contains(resources) ? resources.Text : old.RestrictedResources);
 }

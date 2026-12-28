@@ -15,12 +15,14 @@ public sealed record IgnoredAlert(string Process, string Path, string Reason, st
 /// <summary>What the user has reviewed or ignored. Events themselves are always recorded.</summary>
 public sealed class AlertReviews
 {
-    private sealed record Saved(IgnoredAlert[]? Ignored, ReviewMark[]? Reviewed);
+    private sealed record Notice(string Program, string Reason, DateTimeOffset Time);
+    private sealed record Saved(IgnoredAlert[]? Ignored, ReviewMark[]? Reviewed, Notice[]? Announced = null);
     private readonly record struct Stamp(long Length, DateTime Written, DateTime Created);
     private const int MaxMarks = 2000;
     private readonly string? file;
     private readonly object gate = new(), saving = new();
     private readonly Dictionary<(string Program, string Reason), ReviewMark> reviewed = [];
+    private readonly Dictionary<(string Program, string Reason), Notice> announced = [];
     private readonly List<IgnoredAlert> ignored = [], ended = [];
     // Files whose contents matched when last read. An entry that is not here does not hide anything.
     private readonly Dictionary<IgnoredAlert, Stamp> verified = [];
@@ -35,6 +37,8 @@ public sealed class AlertReviews
             if (JsonSerializer.Deserialize<Saved>(File.ReadAllText(file)) is not { } saved) return;
             foreach (var mark in saved.Reviewed ?? [])
                 if (mark is { Program: not null, Reason: not null }) reviewed[(mark.Program, mark.Reason)] = mark;
+            foreach (var notice in saved.Announced ?? [])
+                if (notice is { Program: not null, Reason: not null }) announced[(notice.Program, notice.Reason)] = notice;
             ignored.AddRange((saved.Ignored ?? []).Where(i => i is { Process: not null, Path: not null, Reason: not null, Hash: not null }));
         }
         // An unreadable file only brings alerts back.
@@ -58,6 +62,23 @@ public sealed class AlertReviews
             if (e.Path != null && ignored.Any(i => Covers(i, e) && verified.ContainsKey(i))) return AlertState.Ignored;
             return reviewed.TryGetValue((Program(e), Why(e)), out var mark) && e.Time <= mark.Through ? AlertState.Reviewed : AlertState.ToReview;
         }
+    }
+
+    /// <summary>Picks the alerts the user has not been told about since the last review: one per program and reason.</summary>
+    public OperationEvent[] Announce(IEnumerable<OperationEvent> alerts)
+    {
+        List<OperationEvent> news = [];
+        foreach (var e in alerts.Where(e => State(e) == AlertState.ToReview))
+            lock (gate)
+            {
+                var key = (Program(e), Why(e));
+                if (announced.TryGetValue(key, out var notice) && !(reviewed.TryGetValue(key, out var mark) && mark.Through >= notice.Time)) continue;
+                announced[key] = new(key.Item1, key.Item2, e.Time);
+                if (announced.Count > MaxMarks) announced.Remove(announced.MinBy(p => p.Value.Time).Key);
+                news.Add(e);
+            }
+        if (news.Count > 0) Save();
+        return [.. news];
     }
 
     public void Review(OperationEvent e, DateTimeOffset through)
@@ -184,7 +205,7 @@ public sealed class AlertReviews
         lock (saving)
         {
             Saved data;
-            lock (gate) data = new([.. ignored], [.. reviewed.Values]);
+            lock (gate) data = new([.. ignored], [.. reviewed.Values], [.. announced.Values]);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
             var temp = file + Guid.NewGuid().ToString("N") + ".tmp";
             try

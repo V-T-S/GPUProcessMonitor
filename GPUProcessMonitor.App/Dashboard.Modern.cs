@@ -60,8 +60,7 @@ public sealed partial class Dashboard
             compareScreen,
             LaterScreen("Scan & update", "The new layout comes in a later stage. The current scan and update tools open in their own window.",
                 ("Open scan and update tools", ShowSecurity)),
-            LaterScreen("Rules", "Firewall and alert rules come in later stages. These settings already work.",
-                ("Usage alert limits…", UsageLimits), ("Monitoring settings…", MonitoringSettings)),
+            BuildRules(),
             SettingsScreen()];
         for (int i = 0; i < pages.Length; i++)
         {
@@ -111,6 +110,7 @@ public sealed partial class Dashboard
         host.ResumeLayout(true);
         if (name == "Monitor") PlotHistory();
         if (name == "Compare") PrepareCompare();
+        if (name == "Rules") rulesScreen!.Open();
         FollowMap();
     }
 
@@ -148,7 +148,7 @@ public sealed partial class Dashboard
         return page;
     }
 
-    private void UsageLimits()
+    private Control UsageLimits(Action saved)
     {
         var layout = new Card([-1, 110], 40, 42, 42, 40, -1);
         var head = Label("Alert when usage passes a limit (0 is off)", 11, true);
@@ -167,11 +167,11 @@ public sealed partial class Dashboard
         layout.Controls.Add(new RoundButton("Save", () =>
         {
             ApplyPreferences(CurrentPreferences() with { GpuThreshold = (int)load.Value, MemoryThreshold = (int)memory.Value });
-            ClosePage();
+            saved();
         }, ButtonLook.Primary) { Dock = DockStyle.Fill }, 1, 3);
         // A short form reads better when it does not stretch over the whole page.
         var page = Theme.Layout([520, -1], 200, -1);
         page.Controls.Add(layout);
-        OpenPage("Usage alert limits", page);
+        return page;
     }
 }

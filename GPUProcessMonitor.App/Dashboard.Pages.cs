@@ -111,15 +111,31 @@ public sealed partial class Dashboard
 
     private void MonitoringSettings()
     {
-        var card = new Card([-1], -1, 38);
-        var editor = new MonitoringOptions(behavior?.Options ?? preferences.Behavior ?? new());
-        card.Controls.Add(editor);
-        card.Controls.Add(new RoundButton("Apply", () => { SaveMonitoring(editor.Read()); ClosePage(); }, ButtonLook.Primary)
-            { Anchor = AnchorStyles.Right, Width = 120, Height = 30 });
-        OpenPage("Monitoring settings", card);
+        ShowScreen("Rules");
+        rulesScreen!.ShowTab("Monitoring & response");
     }
 
     private long notedAlerts, checkedAlerts;
+    private OperationEvent? announcedLast;
+    private bool openAlerts;
+
+    internal static (string Title, string Text) Notice(OperationEvent[] news)
+    {
+        static string Line(OperationEvent e) => $"{e.Process}: {(e.Reason ?? e.Operation).Replace("Alert rule: ", "")}";
+        string text = string.Join(Environment.NewLine, news.Take(3).Select(Line)) + (news.Length > 3 ? $"{Environment.NewLine}and {news.Length - 3} more" : "");
+        // Windows cuts off or refuses longer texts.
+        return (news.Length == 1 ? "Alert: " + (news[0].Process.Length > 50 ? news[0].Process[..50] : news[0].Process) : $"{news.Length} new alerts", text.Length > 250 ? text[..249] + "…" : text);
+    }
+
+    private void OpenAnnounced()
+    {
+        RestoreWindow();
+        if (!openAlerts) return;
+        openAlerts = false;
+        ShowScreen("Activity & evidence");
+        if (announcedLast is { } e) activityScreen!.ShowAlerts(e.Reason ?? e.Operation);
+        else activityScreen!.ShowAlerts("");
+    }
     private Task? fileCheck;
 
     // An alert is announced only after the ignored program files were compared again.
@@ -128,13 +144,22 @@ public sealed partial class Dashboard
         if (fileCheck is { IsCompleted: false }) return;
         if (fileCheck != null && checkedAlerts > notedAlerts)
         {
-            bool open = monitor.AlertsAfter(notedAlerts).Any(e => reviews.State(e) == AlertState.ToReview);
-            if (!open) notedAlerts = checkedAlerts;
+            var fresh = monitor.AlertsAfter(notedAlerts);
+            if (!fresh.Any(e => reviews.State(e) == AlertState.ToReview)) notedAlerts = checkedAlerts;
             else if (tray.Visible && Environment.TickCount64 >= nextBalloon)
             {
                 notedAlerts = checkedAlerts;
-                nextBalloon = Environment.TickCount64 + 10000;
-                tray.ShowBalloonTip(5000, "Process behavior alert", "Review new process activity alerts in Activity & evidence.", ToolTipIcon.Warning);
+                OperationEvent[] news;
+                // Without the saved list the user can be told twice, which is better than not at all.
+                try { news = reviews.Announce(fresh); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { news = fresh; }
+                if (news.Length > 0)
+                {
+                    nextBalloon = Environment.TickCount64 + 10000;
+                    var (title, text) = Notice(news);
+                    announcedLast = news.Length == 1 ? news[0] : null;
+                    openAlerts = true;
+                    tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Warning);
+                }
             }
         }
         checkedAlerts = monitor.AlertCount;

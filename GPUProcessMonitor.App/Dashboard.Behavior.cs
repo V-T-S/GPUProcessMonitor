@@ -17,6 +17,7 @@ public sealed partial class Dashboard
         // Offscreen checks and synthetic collectors must not create personal telemetry logs.
         if (settingsFile == null || collector is not WindowsCollector windows) return;
         behavior = new BehaviorMonitor(preferences.Behavior ?? new BehaviorOptions());
+        LoadAlertRules();
         windows.Behavior = behavior;
         behavior.Start();
     }
