@@ -19,12 +19,13 @@ public sealed partial class Dashboard
 
     private void EnableRates()
     {
-        if (MessageBox.Show(this, "Windows requires administrator access for per-process traffic rates. Restart the monitor as administrator? In-memory history will restart. Saved logs are kept.",
-            "Enable network rates", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, (modern ? "Administrator access adds traffic rates per program and more activity detail." :
+            "Windows requires administrator access for per-process traffic rates.") + " Restart the monitor as administrator? In-memory history will restart. Saved logs are kept.",
+            modern ? "Restart as administrator" : "Enable network rates", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
         try
         {
             settingsFile?.Save(CurrentPreferences());
-            using var app = Process.Start(new ProcessStartInfo(Application.ExecutablePath, inFull ? "--full" : "--network")
+            using var app = Process.Start(new ProcessStartInfo(Application.ExecutablePath, modern ? "" : inFull ? "--full" : "--classic --network")
             {
                 UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory
             });
@@ -47,7 +48,7 @@ public sealed partial class Dashboard
         tray.ContextMenuStrip = trayMenu;
         trayMenu.Items.Add("Show monitor", null, (_, _) => RestoreWindow());
         var pauseItem = trayMenu.Items.Add("Pause", null, (_, _) => Toggle());
-        trayMenu.Opening += (_, _) => pauseItem.Text = pause.Text;
+        trayMenu.Opening += (_, _) => pauseItem.Text = sampler.Paused ? "Resume" : "Pause";
         trayMenu.Items.Add("Exit", null, (_, _) => Close());
         tray.DoubleClick += (_, _) => RestoreWindow();
         Shown += (_, _) => tray.Visible = settingsFile != null;
@@ -65,7 +66,10 @@ public sealed partial class Dashboard
         table.ContextMenuStrip = processMenu;
         table.CellDoubleClick += (_, e) =>
         {
-            if (e.RowIndex >= 0 && table.Selected is { } p) Inspect(p);
+            if (e.RowIndex < 0 || table.Selected is not { } p) return;
+            if (!modern) Inspect(p);
+            else if (e.ColumnIndex is 7 or 8) ShowPeers($"pid:{p.Info.Key.Pid}");
+            else OpenBehavior(p.Info.Key);
         };
         ToolStripItem AddItem(string label, Action<GpuProcess> callback) =>
             processMenu.Items.Add(label, null, (_, _) =>
@@ -78,13 +82,7 @@ public sealed partial class Dashboard
         AddItem("Connections…", p => ShowPeers($"pid:{p.Info.Key.Pid}"));
         AddItem("Copy PID", p => Clipboard.SetText(p.Info.Key.Pid.ToString()));
         var copy = AddItem("Copy executable path", p => Clipboard.SetText(p.Info.Path!));
-        var folder = AddItem("Open file location", p =>
-        {
-            var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
-            info.ArgumentList.Add("/select,");
-            info.ArgumentList.Add(p.Info.Path!);
-            Process.Start(info)?.Dispose();
-        });
+        var folder = AddItem("Open file location", OpenLocation);
         processMenu.Items.Add(new ToolStripSeparator());
         ToolStripMenuItem priority = new("Set priority");
         foreach (var level in new[] { ProcessPriorityClass.Idle, ProcessPriorityClass.BelowNormal,
@@ -103,6 +101,14 @@ public sealed partial class Dashboard
             copy.Enabled = folder.Enabled = target.Info.Path != null;
             end.Enabled = tree.Enabled = priority.Enabled = ProcessActions.Allowed(target.Info.Key);
         };
+    }
+
+    private static void OpenLocation(GpuProcess p)
+    {
+        var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = false };
+        info.ArgumentList.Add("/select,");
+        info.ArgumentList.Add(p.Info.Path!);
+        Process.Start(info)?.Dispose();
     }
 
     private Preferences CurrentPreferences() => preferences with
@@ -128,7 +134,18 @@ public sealed partial class Dashboard
         string question = priority.HasValue ? $"Set priority to {priority}? This may affect system responsiveness." :
             tree ? "End this process AND its descendant processes? Unsaved work in all of them may be lost. New children may survive." :
             "End this process? Unsaved work may be lost.";
-        if (MessageBox.Show(this, $"{p.Info.Name}   (PID {key.Pid})\n{p.Info.Path}\n\n{question}",
+        if (modern)
+        {
+            bool agreed = priority.HasValue
+                ? ConfirmDialog.Ask(this, $"Set {p.Info.Name} to {priority} priority?", "A high priority can make other programs slow or unresponsive. A low one can make this program slow.",
+                    "Undo by setting the priority back to Normal.", "Set priority")
+                : tree ? ConfirmDialog.Ask(this, $"End {p.Info.Name} and its child processes?", "Unsaved work in all of them is lost, which may include programs you did not expect. New children may survive.",
+                    "This cannot be undone.", "End tree")
+                : ConfirmDialog.Ask(this, $"End {p.Info.Name} now?", "Unsaved work in it is lost. Ending a Windows or driver helper can freeze the display or other apps. It may simply start again.",
+                    "This cannot be undone.", "End process");
+            if (!agreed) return;
+        }
+        else if (MessageBox.Show(this, $"{p.Info.Name}   (PID {key.Pid})\n{p.Info.Path}\n\n{question}",
             "Confirm process action", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         try
@@ -241,10 +258,15 @@ public sealed partial class Dashboard
         form.AcceptButton = save;
         form.CancelButton = cancel;
         if (form.ShowDialog(this) != DialogResult.OK) return;
-        preferences = CurrentPreferences() with { GpuThreshold = (int)utilization.Value,
-            MemoryThreshold = (int)memory.Value, LogNetwork = logging.Checked, MapHistory = saveMap.Checked, StartFull = startFull.Checked, TrayOnMinimize = minimize.Checked };
-        if (archive != null) archive.Enabled = saveMap.Checked;
-        if (!logging.Checked && trafficLog != null)
+        ApplyPreferences(CurrentPreferences() with { GpuThreshold = (int)utilization.Value,
+            MemoryThreshold = (int)memory.Value, LogNetwork = logging.Checked, MapHistory = saveMap.Checked, StartFull = startFull.Checked, TrayOnMinimize = minimize.Checked });
+    }
+
+    private void ApplyPreferences(Preferences next)
+    {
+        preferences = next;
+        if (archive != null) archive.Enabled = next.MapHistory;
+        if (!next.LogNetwork && trafficLog != null)
         {
             _ = trafficLog.DisposeAsync();
             trafficLog = null;

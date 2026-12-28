@@ -29,14 +29,17 @@ public sealed partial class Dashboard : Form
     private readonly Icon logo = Logo();
     private Snapshot? snapshot, lastSample;
     private Adapter? board;
-    private bool changing;
+    private bool changing, adapterChosen;
+    private readonly bool modern;
+    private readonly ComboBox palette = Combo("Color theme", Theme.Names);
     internal bool NetworkRatesDisplayed { get; private set; }
     public bool Rendered => snapshot != null && chart.Rendered;
     private Task? worker;
     private static readonly int[] Intervals = [1000, 2000, 5000, 10000];
 
-    public Dashboard(ICollector source, SettingsFile? settings = null, string? layoutFile = null)
+    public Dashboard(ICollector source, SettingsFile? settings = null, string? layoutFile = null, bool modern = false)
     {
+        this.modern = modern;
         sampler = new(source);
         settingsFile = settings;
         profilePath = layoutFile;
@@ -51,6 +54,67 @@ public sealed partial class Dashboard : Form
         ForeColor = Ink;
         MinimumSize = new(970, 630);
         ClientSize = new(1340, 792);
+        enableRates.Click += (_, _) => EnableRates();
+        connections.Click += (_, _) => ShowPeers("");
+        risks.Click += (_, _) => ShowSecurity();
+        compareButton.Click += (_, _) => ShowCompare();
+        fullButton.Click += (_, _) => ToggleFull();
+        chart.HandleCreated += (_, _) => PlotHistory();
+        ConfigureCharts();
+        if (modern) BuildModern();
+        else BuildClassic();
+        ResumeLayout(true);
+        devices.SelectedIndexChanged += (_, _) => { if (changing) return; adapterChosen = true; ShowBoard(); };
+        interval.SelectedIndexChanged += (_, _) => sampler.Interval = Intervals[interval.SelectedIndex];
+        search.TextChanged += (_, _) => PresentRows();
+        filter.SelectedIndexChanged += (_, _) =>
+        {
+            if (filter.SelectedIndex == 4) mode.SelectedIndex = 2;
+            else if (mode.SelectedIndex == 2) mode.SelectedIndex = 0;
+            PresentRows();
+        };
+        table.SortChanged += PresentRows;
+        table.SelectionChanged += (_, _) => { if (!table.Updating) ShowProcess(); };
+        pause.Click += (_, _) => Toggle();
+        hints.SetToolTip(status, "Click for diagnostics");
+        status.Cursor = Cursors.Hand;
+        status.Click += (_, _) => ShowDiagnostics();
+        timer.Tick += (_, _) => TickFrame();
+        Shown += (_, _) =>
+        {
+            DarkTitle(this);
+            worker = Task.WhenAll(sampler.RunAsync(stop.Token), sensors.RunAsync(stop.Token));
+            table.Focus();
+            timer.Start();
+        };
+        ConfigureActions();
+        InitializeBehavior(source);
+        if (modern) ReadyModern();
+        palette.SelectedIndex=Math.Clamp(preferences.ColorTheme,0,Theme.Names.Length-1);
+        Theme.Choose(palette.SelectedIndex,this);
+        palette.SelectedIndexChanged+=(_,_)=>{
+            if(palette.SelectedIndex<0) return;
+            Theme.Choose(palette.SelectedIndex,this);
+            ShowTheme();
+            PlotHistory();
+            preferences=preferences with { ColorTheme=palette.SelectedIndex };
+            try { settingsFile?.Save(CurrentPreferences()); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            { MessageBox.Show(this,ex.Message); }
+        };
+        if (settingsFile != null)
+        {
+            archive = new MapArchive(MapArchive.Folder, preferences.MapHistory);
+            sampler.Sampled += archive.Record;
+        }
+    }
+
+    private void ShowDiagnostics() => MessageBox.Show(this, snapshot == null ? status.Text :
+            snapshot.NetworkStatus + Environment.NewLine + string.Join(Environment.NewLine, snapshot.Diagnostics.Concat(snapshot.Adapters.Select(a =>
+                $"{a.Device.Name}   {a.Device.Id}   {a.Engines.Length} engines"))), "Counter diagnostics");
+
+    private void BuildClassic()
+    {
         Padding = new(14, 10, 14, 6);
         var root = Theme.Layout([-1], 50, -1, 30);
         var standard = Theme.Layout([-1], 112, -42, 48, -58);
@@ -61,7 +125,6 @@ public sealed partial class Dashboard : Form
             Dock = DockStyle.Fill, Margin = new(4, 9, 8, 9) });
         bar.Controls.Add(Label("GPU Monitor", 14, true));
         bar.Controls.Add(devices);
-        var palette=Combo("Color theme",Theme.Names);
         bar.Controls.Add(palette);
         live.TextAlign = ContentAlignment.MiddleCenter;
         bar.Controls.Add(live);
@@ -69,24 +132,10 @@ public sealed partial class Dashboard : Form
         bar.Controls.Add(pause);
         bar.Controls.Add(risks);
         
-        compareButton.Click += (_, _) =>
-        {
-            if (compare is null || compare.IsDisposed)
-            {
-                compare = new CompareWindow(overview, ShowPeers, settingsFile != null, ShowMap, activity: OpenBehavior);
-                if (!ShowInTaskbar) { compare.StartPosition = FormStartPosition.Manual; compare.Location = Location; }
-                compare.Show(this);
-                if (snapshot != null) compare.Present(snapshot, board);
-            }
-            if (compare.WindowState == FormWindowState.Minimized) compare.WindowState = FormWindowState.Normal;
-            compare.Activate();
-        };
         bar.Controls.Add(compareButton);
-        fullButton.Click += (_, _) => ToggleFull();
         fullButton.ForeColor = Mint;
         bar.Controls.Add(fullButton);
         bar.Controls.Add(options);
-        risks.Click += (_,_)=>ShowSecurity();
         root.Controls.Add(bar);
         root.Controls.Add(pages);
         var cards = Theme.Layout([-1, -1, -1], -1);
@@ -105,7 +154,6 @@ public sealed partial class Dashboard : Form
         tools.Controls.Add(search);
         tools.Controls.Add(filter);
         tools.Controls.Add(connections);
-        connections.Click += (_, _) => ShowPeers("");
         var map = Theme.Button("World map");
         map.Click += (_, _) => ShowMap(null);
         tools.Controls.Add(map);
@@ -134,54 +182,23 @@ public sealed partial class Dashboard : Form
         enableRates.Visible = false;
         enableRates.Margin = new(2,1,2,1);
         enableRates.ForeColor = Orange;
-        enableRates.Click += (_, _) => EnableRates();
         footer.Controls.Add(status);
         footer.Controls.Add(enableRates);
         root.Controls.Add(footer);
         Controls.Add(root);
-        ResumeLayout(true);
-        devices.SelectedIndexChanged += (_, _) => { if (!changing) ShowBoard(); };
-        interval.SelectedIndexChanged += (_, _) => sampler.Interval = Intervals[interval.SelectedIndex];
-        search.TextChanged += (_, _) => PresentRows();
-        filter.SelectedIndexChanged += (_, _) =>
+    }
+
+    private void ShowCompare()
+    {
+        if (compare is null || compare.IsDisposed)
         {
-            if (filter.SelectedIndex == 4) mode.SelectedIndex = 2;
-            else if (mode.SelectedIndex == 2) mode.SelectedIndex = 0;
-            PresentRows();
-        };
-        table.SortChanged += PresentRows;
-        table.SelectionChanged += (_, _) => { if (!table.Updating) ShowProcess(); };
-        pause.Click += (_, _) => Toggle();
-        hints.SetToolTip(status, "Click for diagnostics");
-        status.Cursor = Cursors.Hand;
-        status.Click += (_, _) => MessageBox.Show(this, snapshot == null ? status.Text :
-            snapshot.NetworkStatus + Environment.NewLine + string.Join(Environment.NewLine, snapshot.Diagnostics.Concat(snapshot.Adapters.Select(a =>
-                $"{a.Device.Name}   {a.Device.Id}   {a.Engines.Length} engines"))), "Counter diagnostics");
-        timer.Tick += (_, _) => TickFrame();
-        Shown += (_, _) =>
-        {
-            DarkTitle(this);
-            worker = Task.WhenAll(sampler.RunAsync(stop.Token), sensors.RunAsync(stop.Token));
-            table.Focus();
-            timer.Start();
-        };
-        ConfigureActions();
-        InitializeBehavior(source);
-        palette.SelectedIndex=Math.Clamp(preferences.ColorTheme,0,Theme.Names.Length-1);
-        Theme.Choose(palette.SelectedIndex,this);
-        palette.SelectedIndexChanged+=(_,_)=>{
-            if(palette.SelectedIndex<0) return;
-            Theme.Choose(palette.SelectedIndex,this);
-            preferences=preferences with { ColorTheme=palette.SelectedIndex };
-            try { settingsFile?.Save(CurrentPreferences()); }
-            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
-            { MessageBox.Show(this,ex.Message); }
-        };
-        if (settingsFile != null)
-        {
-            archive = new MapArchive(MapArchive.Folder, preferences.MapHistory);
-            sampler.Sampled += archive.Record;
+            compare = new CompareWindow(overview, ShowPeers, settingsFile != null, ShowMap, activity: OpenBehavior);
+            if (!ShowInTaskbar) { compare.StartPosition = FormStartPosition.Manual; compare.Location = Location; }
+            compare.Show(this);
+            if (snapshot != null) compare.Present(snapshot, board);
         }
+        if (compare.WindowState == FormWindowState.Minimized) compare.WindowState = FormWindowState.Normal;
+        compare.Activate();
     }
 
     private void Toggle()
@@ -189,6 +206,7 @@ public sealed partial class Dashboard : Form
         sampler.Paused = !sampler.Paused;
         sensors.Enabled = sensorSwitch.Checked && !sampler.Paused;
         pause.Text = sampler.Paused ? "Resume" : "Pause";
+        ShowPaused();
         ShowStatus();
     }
 
@@ -196,7 +214,7 @@ public sealed partial class Dashboard : Form
     private readonly Button compareButton = Theme.Button("Compare");
     public void OpenCompare(bool all = false)
     {
-        compareButton.PerformClick();
+        ShowCompare();
         if (all) compare?.ShowAllPanels();
     }
     private CompareWindow? compare;
@@ -241,6 +259,7 @@ public sealed partial class Dashboard : Form
             findings = review.Check(data, sampler.Interval, defender.Files);
             risks.Text = $"AV-Scan ({findings.Length + (behavior?.AlertCount ?? 0)})";
             risks.ForeColor = findings.Length > 0 || (behavior?.AlertCount ?? 0) > 0 ? Orange : Ink;
+            if (modern) UpdateSuggestions(data);
             Notify(data);
         }
         if (WindowState == FormWindowState.Minimized)
@@ -259,6 +278,12 @@ public sealed partial class Dashboard : Form
                 devices.Items.AddRange(labels);
                 int index = Array.FindIndex(data.Adapters.ToArray(), a => a.Device.Id == board?.Device.Id);
                 if (labels.Length > 0) devices.SelectedIndex = Math.Max(0, index);
+            }
+            // Virtual display adapters can be listed first without any readings. Start on the busiest real one.
+            if (!adapterChosen && data.Adapters.Any(a => a.Dedicated > 0))
+            {
+                adapterChosen = true;
+                devices.SelectedIndex = data.Adapters.IndexOf(data.Adapters.MaxBy(a => a.Dedicated ?? 0)!);
             }
         }
         finally { changing = false; }
@@ -297,6 +322,7 @@ public sealed partial class Dashboard : Form
                 capacity > 0 ? (double?)value / capacity : null);
         Display(dedicated, board?.Dedicated, board?.Device.DedicatedCapacity);
         Display(shared, board?.Shared, board?.Device.SharedCapacity);
+        ShowTraffic();
         ShowEngines();
         PresentRows();
     }
@@ -337,6 +363,7 @@ public sealed partial class Dashboard : Form
             $"Download   {ProcessTable.Speed(p.DownloadBps)}\nUpload   {ProcessTable.Speed(p.UploadBps)}\nEstablished TCP   {p.TcpConnections?.ToString() ?? "—"}\nEndpoints   {p.Peers.Length}" :
             $"GPU   {Rate(p.Utilization)}\nDedicated   {Memory(p.Dedicated)}\nShared   {Memory(p.Shared)}\n↓ {ProcessTable.Speed(p.DownloadBps)}    ↑ {ProcessTable.Speed(p.UploadBps)}\n" +
             string.Join("\n", p.Engines.Take(2).Select(e => $"{e.Engine}    {Rate(e.Percent)}"));
+        if (modern) ShowSelected(p);
     }
 
     protected override void Dispose(bool disposing)

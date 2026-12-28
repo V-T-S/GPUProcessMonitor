@@ -11,6 +11,9 @@ internal static partial class Theme
         Blue = Color.FromArgb(109, 175, 255), Purple = Color.FromArgb(188, 155, 255),
         Orange = Color.FromArgb(255, 193, 110), Selected = Color.FromArgb(30, 65, 71);
 
+    // One preference for every process table.
+    public static bool ShowIcons = true;
+
     public static Font Face(float points, bool bold = false) =>
         new("Segoe UI", points, bold ? FontStyle.Bold : FontStyle.Regular);
 
@@ -73,6 +76,8 @@ internal sealed class MetricCard : Control
     private readonly Font title = Theme.Face(9, true), large = Theme.Face(18, true), small = Theme.Face(9);
     private string value = "—", note = "";
     private double? rate;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Compact { get; set; }
     public MetricCard(string text, Color color)
     {
         Text = text;
@@ -98,6 +103,22 @@ internal sealed class MetricCard : Control
         void Draw(string s, Font f, Color c, int y, int h) => TextRenderer.DrawText(e.Graphics, s, f,
             new Rectangle(x, Px(y), width, Px(h)), c, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+        if (Compact)
+        {
+            using var path = RoundButton.Rounded(new(0, 0, Width - 1, Height - 1), Px(10));
+            using var back = new SolidBrush(Theme.Panel);
+            using var edge = new Pen(Theme.Line);
+            e.Graphics.Clear(Parent?.BackColor ?? Theme.Background);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.FillPath(back, path);
+            e.Graphics.DrawPath(edge, path);
+            Draw(Text, small, Theme.Soft, 6, 18);
+            int left = x + TextRenderer.MeasureText(Text, small).Width;
+            TextRenderer.DrawText(e.Graphics, note, small, new Rectangle(left, Px(6), Math.Max(0, Width - left - x), Px(18)), Theme.Soft,
+                TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+            Draw(value, large, Theme.Ink, 23, 30);
+            return;
+        }
         Draw(Text, title, accent, 9, 20);
         Draw(value, large, Theme.Ink, 28, 34);
         Draw(note, small, Theme.Soft, 63, 20);

@@ -40,6 +40,7 @@ internal sealed class Ranking : ThemedGrid
         Present(parents, selected);
         if (network.Expanded(p) && Rows[i].Displayed) FirstDisplayedScrollingRowIndex = i;
     }
+    public Action ApplyIcons { get; private set; } = () => { };
     private int sort;
     private bool initialDisk;
     private bool descending = true;
@@ -156,9 +157,10 @@ internal sealed class Ranking : ThemedGrid
             {
                 int field = fields[column.Index];
                 column.MinimumWidth = LogicalToDeviceUnits(field switch { 0 => 96, 1 => 48, 13 => 132, _ => 67 });
-                column.DefaultCellStyle.Padding = new(field == 0 ? LogicalToDeviceUnits(kind is 0 or 8 ? 42 : 24) : 0, 0, 0, footer);
+                column.DefaultCellStyle.Padding = new(field == 0 ? LogicalToDeviceUnits((kind is 0 or 8 ? 42 : 24) - (Theme.ShowIcons ? 0 : 20)) : 0, 0, 0, footer);
             }
         }
+        ApplyIcons = () => { Pad(); Invalidate(); };
         if (kind == 0) RowPostPaint += (_, e) =>
         {
             if (e.RowIndex >= entries.Length) return;
@@ -192,8 +194,7 @@ internal sealed class Ranking : ThemedGrid
             if (kind is 0 or 8) network.Paint(this, e, entry.Net, LogicalToDeviceUnits(29));
             var rect = new Rectangle(e.CellBounds.Left + LogicalToDeviceUnits(kind is 0 or 8 ? 22 : 4),
                 e.CellBounds.Top + (e.CellBounds.Height - size - (kind == 0 ? LogicalToDeviceUnits(19) : 0)) / 2, size, size);
-            if (icon(entry.Path) is Bitmap image) e.Graphics.DrawImage(image, rect);
-            else e.Graphics.DrawIcon(SystemIcons.Application, rect);
+            if (Theme.ShowIcons) IconCache.Paint(e.Graphics, icon(entry.Path), rect);
             if (pins.Contains(entry.Key))
             {
                 using var marker = new SolidBrush(Theme.Orange);

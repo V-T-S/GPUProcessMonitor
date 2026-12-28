@@ -72,6 +72,7 @@ public sealed partial class Dashboard
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (modern) return base.ProcessCmdKey(ref msg,keyData);
         if (keyData == Keys.F11 || keyData == Keys.Escape && inFull)
         {
             ToggleFull();

@@ -47,6 +47,11 @@ public sealed partial class Dashboard
         right.Controls.Add(head);
         right.Controls.Add(engines);
         layout.Controls.Add(right);
+        return layout;
+    }
+
+    private void ConfigureCharts()
+    {
         window.SelectedIndexChanged += (_, _) => PlotHistory();
         mode.SelectedIndexChanged += (_, _) =>
         {
@@ -78,7 +83,6 @@ public sealed partial class Dashboard
         engines.ItemHeight = LogicalToDeviceUnits(24);
         engines.DpiChangedAfterParent += (_, _) => engines.ItemHeight = LogicalToDeviceUnits(24);
         ResizeEnd += (_, _) => PlotHistory();
-        return layout;
     }
 
     private void PlotHistory()

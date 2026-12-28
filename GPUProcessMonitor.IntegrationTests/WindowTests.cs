@@ -4,6 +4,7 @@ using GPUProcessMonitor.Infrastructure;
 
 namespace GPUProcessMonitor.IntegrationTests;
 
+[Collection("Windows")]
 public class WindowTests
 {
     [Fact]

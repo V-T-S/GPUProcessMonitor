@@ -41,7 +41,9 @@ internal static partial class Theme
                     cell.BackColor=Map(cell.BackColor); cell.ForeColor=Map(cell.ForeColor);
                     cell.SelectionBackColor=Map(cell.SelectionBackColor); cell.SelectionForeColor=Map(cell.SelectionForeColor);
                 }
-                Tint(grid.DefaultCellStyle); Tint(grid.ColumnHeadersDefaultCellStyle);
+                // The getter can return a copy, so the style has to be assigned again.
+                var cells=grid.DefaultCellStyle; Tint(cells); grid.DefaultCellStyle=cells;
+                var headers=grid.ColumnHeadersDefaultCellStyle; Tint(headers); grid.ColumnHeadersDefaultCellStyle=headers;
                 Tint(grid.AlternatingRowsDefaultCellStyle);
                 foreach(DataGridViewColumn col in grid.Columns) Tint(col.DefaultCellStyle);
             }
@@ -93,6 +95,8 @@ internal static partial class Theme
             g.FillRectangle(bg,Width-w,0,w,Height);
             using var border=new Pen(Focused?Mint:Line);
             g.DrawRectangle(border,0,0,Width-1,Height-1);
+            // Windows draws a light inner frame while the box is disabled.
+            if(!Enabled) { using var inner=new Pen(Raised); g.DrawRectangle(inner,1,1,Width-3,Height-3); g.DrawRectangle(inner,2,2,Width-5,Height-5); }
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using var pen=new Pen(Mint,1.7f);
             int d=DroppedDown?-2:2;

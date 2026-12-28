@@ -9,6 +9,7 @@ internal sealed class IconCache : IDisposable
     private readonly Channel<string> queue = Channel.CreateBounded<string>(128);
     private readonly Control owner;
     private bool closed;
+    public event Action? Loaded;
     public IconCache(Control owner)
     {
         this.owner = owner;
@@ -48,8 +49,17 @@ internal sealed class IconCache : IDisposable
                 images.Remove(oldest.Key);
                 oldest.Value?.Dispose();
             }
-            if (bmp != null) RefreshIcons(owner);
+            if (bmp != null) { RefreshIcons(owner); Loaded?.Invoke(); }
         }
+    }
+    // Programs without an icon of their own, or whose file cannot be read, get the plain Windows one.
+    public static void Paint(Graphics g, Bitmap? image, Rectangle bounds)
+    {
+        if (image == null) { g.DrawIcon(SystemIcons.Application, bounds); return; }
+        var mode = g.InterpolationMode;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        g.DrawImage(image, bounds);
+        g.InterpolationMode = mode;
     }
     private static void RefreshIcons(Control control)
     {

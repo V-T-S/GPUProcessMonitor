@@ -54,7 +54,8 @@ public sealed partial class Dashboard
                 notifiedBehavior = alerts;
                 nextBalloon = Environment.TickCount64 + 10000;
                 tray.ShowBalloonTip(5000, "Process behavior alert",
-                    "Review new process activity alerts in AV-Scan → Activity & evidence.", ToolTipIcon.Warning);
+                    modern ? "Review new process activity alerts in Activity & evidence." :
+                        "Review new process activity alerts in AV-Scan → Activity & evidence.", ToolTipIcon.Warning);
             }
         }
         if (alerts == 0 || !monitor.Options.AutomaticProtection || responseTask is { IsCompleted: false } ||

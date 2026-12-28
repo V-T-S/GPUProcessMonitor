@@ -17,6 +17,21 @@ internal sealed class ProcessTable : ThemedGrid
         SortChanged?.Invoke();
         if (network.Expanded(p) && index < RowCount && Rows[index].Displayed) FirstDisplayedScrollingRowIndex = index;
     }
+    // Engine, Shared and TCP are optional in the new window. The classic window shows every column.
+    public static readonly (int Column, string Name)[] Optional = [(3, "Engine"), (5, "Shared memory"), (6, "TCP connections")];
+    private int hidden;
+    // The side panel leaves less room in the new window.
+    public bool Narrow;
+    public event Action? IconLoaded;
+    public Bitmap? IconFor(string? path) => icons?.Get(path);
+    public void HideColumns(int mask) { hidden = mask; ShowColumns(); }
+    private void ShowColumns()
+    {
+        for (int i = 2; i <= 5; i++) Columns[i].Visible = !networkView && (hidden & 1 << i) == 0;
+        Columns[6].Visible = networkView || (hidden & 1 << 6) == 0;
+        Columns[9].Visible = networkView;
+    }
+    public void ApplyIcons() { SizeRows(); Invalidate(); }
     private int order = 2;
     private int? lastOrder;
     private bool lastDescending;
@@ -120,16 +135,10 @@ internal sealed class ProcessTable : ThemedGrid
             if (networkView) network.Paint(this, e, rows[e.RowIndex], e.CellBounds.Height);
             int size = Px(18);
             var bounds = new Rectangle(e.CellBounds.X + Px(networkView ? 24 : 10), e.CellBounds.Y + (e.CellBounds.Height - size) / 2, size, size);
-            var image = icons?.Get(rows[e.RowIndex].Info.Path);
-            if (image != null) e.Graphics.DrawImage(image, bounds);
-            else
-            {
-                using var brush = new SolidBrush(Theme.Soft);
-                e.Graphics.FillRectangle(brush, bounds.X + Px(3), bounds.Y + Px(4), Px(12), Px(10));
-            }
+            if (Theme.ShowIcons) IconCache.Paint(e.Graphics, icons?.Get(rows[e.RowIndex].Info.Path), bounds);
             e.Handled = true;
         };
-        HandleCreated += (_, _) => { icons ??= new(this); SizeRows(); };
+        HandleCreated += (_, _) => { if (icons == null) { icons = new(this); icons.Loaded += () => IconLoaded?.Invoke(); } SizeRows(); };
         DpiChangedAfterParent += (_, _) => SizeRows();
     }
 
@@ -138,11 +147,11 @@ internal sealed class ProcessTable : ThemedGrid
         ColumnHeadersHeight = Px(36);
         RowTemplate.Height = Px(34);
         foreach (DataGridViewRow row in Rows) row.Height = RowTemplate.Height;
-        int[] widths = [146, 64, 70, 94, 105, 96, 60, 96, 96, 180];
+        int[] widths = Narrow ? [128, 56, 60, 80, 94, 86, 50, 86, 86, 150] : [146, 64, 70, 94, 105, 96, 60, 96, 96, 180];
         for (int i = 0; i < Columns.Count; i++)
         {
             Columns[i].MinimumWidth = Px(widths[i]);
-            Columns[i].DefaultCellStyle.Padding = new(Px(i == 0 ? (networkView ? 47 : 35) : 4), 0, Px(8), 0);
+            Columns[i].DefaultCellStyle.Padding = new(Px(i == 0 ? (networkView ? 47 : 35) - (Theme.ShowIcons ? 0 : 25) : 4), 0, Px(8), 0);
             Columns[i].HeaderCell.Style.Alignment = Columns[i].DefaultCellStyle.Alignment;
             Columns[i].HeaderCell.Style.Padding = new(Px(8), 0, Px(5), 0);
         }
@@ -166,8 +175,7 @@ internal sealed class ProcessTable : ThemedGrid
             if (networkView != (filter == 4))
             {
                 networkView = filter == 4;
-                for (int i = 2; i <= 5; i++) Columns[i].Visible = !networkView;
-                Columns[9].Visible = networkView;
+                ShowColumns();
                 SizeRows();
                 order = networkView ? 7 : 2;
                 descending = true;

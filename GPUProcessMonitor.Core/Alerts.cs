@@ -1,7 +1,8 @@
 namespace GPUProcessMonitor.Core;
 
 public sealed record Preferences(int Interval = 1000, int History = 60, bool Sensors = false,
-    int GpuThreshold = 0, int MemoryThreshold = 0, bool TrayOnMinimize = false, bool LogNetwork = false, bool MapHistory = true, bool StartFull = true, int DashboardVersion = 1, int ColorTheme = 0, BehaviorOptions? Behavior = null)
+    int GpuThreshold = 0, int MemoryThreshold = 0, bool TrayOnMinimize = false, bool LogNetwork = false, bool MapHistory = true, bool StartFull = true, int DashboardVersion = 1, int ColorTheme = 0, BehaviorOptions? Behavior = null,
+    bool ShowIcons = true, int MonitorColumns = 0)
 {
     public Preferences Normalize() => this with
     {
