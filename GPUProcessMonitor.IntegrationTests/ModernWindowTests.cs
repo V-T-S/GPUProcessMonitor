@@ -301,6 +301,7 @@ public class ModernWindowTests
                             var grid = Grid(form);
                             Assert.True(grid.Height >= 170, $"{size}: list is {grid.Height} high");
                             Assert.Equal(grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible), grid.DisplayRectangle.Width);
+                            if (size.Width >= 1340) Assert.True(grid.Columns[0].Width >= 230, $"{size}: names get {grid.Columns[0].Width}");
                             Assert.Equal(Tone("Panel"), grid.Rows[1].Cells[0].InheritedStyle.BackColor);
                             Assert.Equal(Tone("Selected"), grid.Rows[0].Cells[0].InheritedStyle.SelectionBackColor);
                             Assert.False(((ScrollableControl)Press(form, "All details").Parent!).HorizontalScroll.Visible);

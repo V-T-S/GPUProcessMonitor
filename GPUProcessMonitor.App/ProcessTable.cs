@@ -147,6 +147,8 @@ internal sealed class ProcessTable : ThemedGrid
         ColumnHeadersHeight = Px(36);
         RowTemplate.Height = Px(34);
         foreach (DataGridViewRow row in Rows) row.Height = RowTemplate.Height;
+        // Setting a minimum width also rewrites the column's share of the space.
+        var weights = Columns.Cast<DataGridViewColumn>().Select(c => c.FillWeight).ToArray();
         int[] widths = Narrow ? [128, 56, 60, 80, 94, 86, 50, 86, 86, 150] : [146, 64, 70, 94, 105, 96, 60, 96, 96, 180];
         for (int i = 0; i < Columns.Count; i++)
         {
@@ -155,6 +157,7 @@ internal sealed class ProcessTable : ThemedGrid
             Columns[i].HeaderCell.Style.Alignment = Columns[i].DefaultCellStyle.Alignment;
             Columns[i].HeaderCell.Style.Padding = new(Px(8), 0, Px(5), 0);
         }
+        if (Narrow) for (int i = 0; i < Columns.Count; i++) Columns[i].FillWeight = weights[i];
     }
 
     public static string Addresses(GpuProcess? process) => process == null || process.Peers.IsEmpty ? "—" :
