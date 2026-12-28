@@ -32,7 +32,7 @@ internal sealed partial class TrafficMap
             {
                 ClearTrace();
                 if(country!=null) SelectCountry(null);
-                ShowProcess(null);
+                if(links==null) ShowProcess(null);
                 autoRun=new();
                 routeDetails.Visible=true;
                 SetTraceVisibility(true);
@@ -65,6 +65,7 @@ internal sealed partial class TrafficMap
         routeDetails.Visible=false;
         SetTraceVisibility(false);
         canvas.SetPaths(null);
+        refreshDetails?.Invoke();
         grid.Invalidate();
     }
 

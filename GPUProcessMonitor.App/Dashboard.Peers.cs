@@ -11,6 +11,7 @@ public sealed partial class Dashboard
     private Action? updatePeers;
     private PeersView? peerView;
     private DateTimeOffset latestPeers;
+    private (ProcessKey Key, string Name)? connectionScope;
 
     private sealed class PeerTotal(string name)
     {
@@ -55,6 +56,7 @@ public sealed partial class Dashboard
 
     private void TraceOnGlobe(System.Net.IPAddress ip)
     {
+        if (modern) { OpenMap().TraceFromScreen(ip); return; }
         ShowMap(null);
         trafficMap!.TraceGlobe(ip);
     }
@@ -93,7 +95,6 @@ public sealed partial class Dashboard
         var scope = new Card([-1, 110, 160, 140], -1) { Visible = false, Padding = new(14, 4, 14, 4), AccessibleName = "Connections of one process" };
         var who = Label("", 11, true);
         scope.Controls.Add(who);
-        (ProcessKey Key, string Name)? process = null;
         void Side(RoundButton button)
         {
             button.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -101,7 +102,7 @@ public sealed partial class Dashboard
             button.Margin = new(4, 0, 0, 0);
             scope.Controls.Add(button);
         }
-        var activity = new RoundButton("Its activity", () => { if (process is { } p) OpenBehavior(p.Key); }, ButtonLook.Primary);
+        var activity = new RoundButton("Its activity", () => { if (connectionScope is { } p) OpenBehavior(p.Key); }, ButtonLook.Primary);
         Side(activity);
         Side(new RoundButton("Show all processes", () => peersScreen!.Search = ""));
         Side(new RoundButton("Back to Monitor", () => ShowScreen("Monitor")));
@@ -136,10 +137,12 @@ public sealed partial class Dashboard
             if (one)
             {
                 int pid = int.Parse(view.Search[4..].Trim());
-                process = ProcessWith(pid);
-                who.Text = $"Showing only {process?.Name ?? "process"} (PID {pid})";
-                activity.Enabled = process != null;
+                connectionScope = ProcessWith(pid);
+                who.Text = $"Showing only {connectionScope?.Name ?? "process"} (PID {pid})";
+                activity.Enabled = connectionScope != null;
             }
+            else connectionScope = null;
+            FollowMap();
             if (scope.Visible != one)
             {
                 page.RowStyles[1].Height = one ? LogicalToDeviceUnits(50) : 0;

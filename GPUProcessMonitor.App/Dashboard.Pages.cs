@@ -18,7 +18,7 @@ public sealed partial class Dashboard
     private ActivityScreen BuildActivity() => activityScreen = new(new(() => behavior, reviews, EntryFor, () => lastSample, table.IconFor, ShowPeers,
         entry => Change(new GpuProcess(new(entry.Key, entry.Name, entry.Path), null, null, []), null, false),
         path => OpenLocation(new GpuProcess(new(default, "", path), null, null, [])),
-        OpenPage, MonitoringSettings, () => ShowScreen("Monitor"), ShowError));
+        OpenPage, MonitoringSettings, () => ShowScreen("Monitor"), ShowError, FollowMap));
 
     private Entry? EntryFor(ProcessKey key)
     {
@@ -76,6 +76,7 @@ public sealed partial class Dashboard
         }
         page.Controls.Add(content);
         openPage = page;
+        stage.AutoScrollPosition = Point.Empty;
         host.SuspendLayout();
         screens[CurrentScreen].Page.Visible = false;
         host.Controls.Add(page);

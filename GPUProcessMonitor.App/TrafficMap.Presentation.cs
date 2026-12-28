@@ -2,8 +2,8 @@ namespace GPUProcessMonitor.App;
 
 internal sealed partial class TrafficMap
 {
-    private readonly Button rotation=Theme.Button("Auto rotate");
-    private readonly Button expand=Theme.Button("Full screen");
+    private readonly Button rotation;
+    private readonly Button expand;
     private readonly Button connections=Theme.Button("Connections");
     private Presentation? screen;
     private float originalRatio;

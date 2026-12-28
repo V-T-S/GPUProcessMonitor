@@ -26,11 +26,12 @@ public sealed partial class Dashboard
         menu.Padding = new(12, 4, 12, 8);
         menu.Controls.Add(Label("GPU Monitor", 12, true));
         root.Controls.Add(menu);
-        var main = Theme.Layout([-1], 50, -1, 44, 26);
-        main.Padding = new(18, 8, 18, 4);
+        var main = Theme.Layout([-1], 50, -1, 26);
+        main.Padding = new(18, 8, 0, 4);
         root.Controls.Add(main);
 
         var bar = Theme.Layout([-1, 122, 92, 134, 292], -1);
+        bar.Margin = status.Margin = new(0, 0, Gutter, 0);
         bar.Controls.Add(devices);
         devices.Anchor = AnchorStyles.Left;
         bar.SizeChanged += (_, _) => devices.Width = Math.Max(80, Math.Min(bar.Width - bar.GetColumnWidths().Skip(1).Sum() - LogicalToDeviceUnits(12), LogicalToDeviceUnits(360)));
@@ -50,10 +51,7 @@ public sealed partial class Dashboard
         access.Enabled = !elevated;
         Top(access, EnableRates);
         main.Controls.Add(bar);
-        main.Controls.Add(host);
-        var world = new RoundButton("World map (opens in its own window for now)", () => ShowMap(table.Selected?.Info.Key is { Verified: true } key ? key : null),
-            ButtonLook.Navigation) { Dock = DockStyle.Fill, Margin = new(0, 4, 0, 4) };
-        main.Controls.Add(world);
+        main.Controls.Add(BuildStage());
         main.Controls.Add(status);
 
         Control[] pages = [MonitorScreen(),
@@ -79,12 +77,14 @@ public sealed partial class Dashboard
         ShowScreen("Monitor");
         Load += (_, _) =>
         {
+            RestoreMap();
             var area = System.Windows.Forms.Screen.FromControl(this).WorkingArea;
             if (!ShowInTaskbar || Width <= area.Width && Height <= area.Height) return;
             Size = new(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
             Location = new(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
         };
         SizeChanged += (_, _) => PlotHistory();
+        FormClosed += (_, _) => SaveMap();
     }
 
     // Saved choices are read after the controls exist.
@@ -99,6 +99,7 @@ public sealed partial class Dashboard
     internal void ShowScreen(string name)
     {
         ClosePage();
+        stage.AutoScrollPosition = Point.Empty;
         if (CurrentScreen == name) return;
         CurrentScreen = name;
         host.SuspendLayout();
@@ -110,6 +111,7 @@ public sealed partial class Dashboard
         host.ResumeLayout(true);
         if (name == "Monitor") PlotHistory();
         if (name == "Compare") PrepareCompare();
+        FollowMap();
     }
 
     private void ShowPaused()

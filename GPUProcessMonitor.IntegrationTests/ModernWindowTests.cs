@@ -443,6 +443,259 @@ public class ModernWindowTests
         finally { theme.SetValue(null, true); Directory.Delete(folder, true); }
     }
 
+    private static Control Map(Control form) => Tree(form).Single(c => c.GetType().Name == "TrafficMap");
+    private static async Task<Control> OpenMap(Control form)
+    {
+        Press(form, "▸ World map").PerformClick();
+        var canvas = Tree(form).Single(c => c.GetType().Name == "MapCanvas");
+        await Until(() => canvas.GetType().GetField("World", Hidden)!.GetValue(canvas) != null, "map data");
+        return Map(form);
+    }
+    private static object Canvas(Control map) => map.GetType().GetField("canvas", Hidden)!.GetValue(map)!;
+    private static void ClickMap(Control map, Point at)
+    {
+        foreach (string action in new[] { "OnMouseDown", "OnMouseUp" })
+            typeof(Control).GetMethod(action, Hidden)!.Invoke(Canvas(map), [new MouseEventArgs(MouseButtons.Left, 1, at.X, at.Y, 0)]);
+    }
+    private static string Shown(Control map) => Tree(map).OfType<Label>().First(l => l.Text.StartsWith("Showing ")).Text;
+
+    [Fact]
+    public async Task MapFoldsOutBelowEveryScreenAndFollowsItsProcess() => await Run(() => Window(Usual), async form =>
+    {
+        Select(Grid(form), "editor.exe");
+        var map = await OpenMap(form);
+        var list = Named(form, "Connections on the map");
+        await Until(() => list.RowCount == 1, "followed process");
+        Assert.Equal("Showing editor.exe (PID 500)", Shown(map));
+        Assert.StartsWith("editor.exe, PID 500, 8.8.8.8, port 443, United States", list[0, 0].Value?.ToString());
+        Select(Grid(form), "xmrig.exe");
+        Assert.Equal("Showing xmrig.exe (PID 700)", Shown(map));
+        Assert.Contains("PID 700", list[0, 0].Value?.ToString());
+        Press(map, "Show all processes").PerformClick();
+        Assert.Equal(2, list.RowCount);
+        Press(map, "Follow this screen").PerformClick();
+        Assert.Equal(1, list.RowCount);
+        foreach (string name in Screens)
+        {
+            Press(form, name).PerformClick();
+            Assert.True(map.Visible && map.Top >= Screen(form).Parent!.Bottom, name);
+            // Screens that are not about one process show all of them.
+            Assert.Equal(name == "Monitor" ? "Showing xmrig.exe (PID 700)" : "Showing all processes", Shown(map));
+        }
+        Press(form, "Monitor").PerformClick();
+        Select(Grid(form), "editor.exe");
+        DoubleClick(Grid(form), 0);
+        Assert.Equal("Showing editor.exe (PID 500)", Shown(map));
+        Press(form, "Its connections").PerformClick();
+        Assert.Equal("Connections", Screen(form).AccessibleName);
+        Assert.Equal("Showing editor.exe (PID 500)", Shown(map));
+        Press(form, "Show all processes").PerformClick();
+        Assert.Equal("Showing all processes", Shown(map));
+        Press(map, "▾ World map").PerformClick();
+        Assert.False(map.Visible);
+        // Opening it from a process shows that process.
+        Press(form, "Monitor").PerformClick();
+        Select(Grid(form), "xmrig.exe");
+        Press(form, "Show on map").PerformClick();
+        Assert.True(map.Visible);
+        Assert.Equal("Showing xmrig.exe (PID 700)", Shown(map));
+        Assert.Empty(form.OwnedForms);
+    });
+
+    [Fact]
+    public async Task MapCountryOrLineListsItsConnectionsWithActions() => await Run(() => Window(() =>
+    {
+        var usual = Usual();
+        var other = usual.Network[1] with { Peers = [new("TCP", "1.1.1.1", 443, "one.one", 1, 1, 100, 50), new("TCP", "1.1.1.1", 80, "one.one", 1, 1, 100, 50)] };
+        return usual with { Network = [usual.Network[0], other] };
+    }), async form =>
+    {
+        Record(form, Seen(500, 42, "editor.exe", 3, "Restricted destination", "Remote=8.8.8.8; Port=443", "Check this"));
+        Press(form, "Compare").PerformClick();
+        var map = await OpenMap(form);
+        var canvas = Canvas(map);
+        var list = Named(form, "Connections on the map");
+        await Until(() => list.RowCount == 2, "all connections");
+        Assert.Contains("alert to review", list[0, 0].Value?.ToString());
+        Assert.Contains("1.1.1.1, ports 80 443, Australia", list[0, 1].Value?.ToString());
+        using (var picture = new Bitmap(((Control)canvas).Width, ((Control)canvas).Height))
+            ((Control)canvas).DrawToBitmap(picture, new(Point.Empty, picture.Size));
+        // A point in the middle of the line to Australia, away from its pin.
+        var lines = ((System.Collections.IEnumerable)canvas.GetType().GetField("lines", Hidden)!.GetValue(canvas)!).Cast<System.Runtime.CompilerServices.ITuple>();
+        var line = lines.First(l => l[1]!.ToString()!.Contains("Australia"));
+        ClickMap(map, Point.Round(((PointF[])line[0]!)[8]));
+        Assert.Contains(Tree(map).OfType<Label>(), l => l.Visible && l.Text == "Australia");
+        Assert.Equal(1, list.RowCount);
+        Assert.Contains("1.1.1.1", list[0, 0].Value?.ToString());
+        Press(map, "All countries").PerformClick();
+        Assert.Equal(2, list.RowCount);
+        list.CurrentCell = list[0, 1];
+        await Task.Delay(1300);
+        Assert.Equal(1, list.CurrentCell!.RowIndex);
+        Assert.Contains(Tree(map), c => c.Text == "Possible DNS name: one.one");
+        foreach (string name in new[] { "Alert on this IP", "Block this IP…" }) Assert.False(Press(map, name).Enabled);
+        foreach (string name in new[] { "Trace route", "Ping", "Copy IP" }) Assert.True(Press(map, name).Enabled);
+        Press(map, "Activity").PerformClick();
+        Assert.Equal("Activity & evidence", Screen(form).AccessibleName);
+        Assert.Equal("Showing xmrig.exe (PID 700)", Shown(map));
+        var search = Tree(map).Single(c => c.AccessibleName == "Search the map");
+        search.Text = "nothing like this";
+        Assert.Equal(0, list.RowCount);
+        Assert.Contains(Tree(map), c => c.Visible && c.Text == "No matching connections.");
+    });
+
+    [Fact]
+    public async Task MapReplaysHistoryAndGoesBackToLive()
+    {
+        var folder = Directory.CreateTempSubdirectory("gpu-monitor-map-");
+        using (var archive = new MapArchive(folder.FullName))
+        {
+            var usual = Usual() with { NetworkSeconds = 1 };
+            archive.Record(usual with { Timestamp = DateTimeOffset.UtcNow.AddMinutes(-6) });
+            archive.Record(usual with { Timestamp = DateTimeOffset.UtcNow.AddMinutes(-5) });
+            await Run(() => Window(Usual), async form =>
+            {
+                typeof(Dashboard).GetField("archive", Hidden)!.SetValue(form, archive);
+                Press(form, "Compare").PerformClick();
+                var map = await OpenMap(form);
+                Press(map, "History").PerformClick();
+                var period = (ComboBox)Tree(map).Single(c => c.AccessibleName == "Map period");
+                var past = Named(form, "Map history");
+                Assert.Contains(Tree(map), c => c.Visible && c.Text.StartsWith("Choose a period"));
+                period.SelectedIndex = 1;
+                await Until(() => past.RowCount == 2, "history");
+                Assert.Equal("editor.exe (PID 500)\n8.8.8.8 · dns.google", past[0, 0].Value);
+                Assert.EndsWith("B", past[1, 0].Value?.ToString());
+                var group = (ComboBox)Tree(map).Single(c => c.AccessibleName == "Group history");
+                group.SelectedIndex = 2;
+                Assert.Equal("United States of America\nxmrig.exe (PID 700)", past[0, 1].Value);
+                ((ComboBox)Tree(map).Single(c => c.AccessibleName == "Replay speed")).SelectedIndex = 3;
+                Press(map, "Replay").PerformClick();
+                Assert.NotNull(Press(map, "Pause"));
+                await Until(() => Tree(map).Any(c => c.Visible && c.Text == "Replay"), "end of replay");
+                Press(map, "Totals").PerformClick();
+                Press(map, "Connections").PerformClick();
+                Assert.Contains(Tree(map), c => c.Visible && c.Text.StartsWith("The map shows recorded history"));
+                Press(map, "Back to live").PerformClick();
+                await Until(() => Named(form, "Connections on the map").RowCount == 2, "live again");
+                Assert.DoesNotContain(Tree(map), c => c.Visible && c.Text == "Back to live");
+            });
+        }
+        folder.Delete(true);
+    }
+
+    [Fact]
+    public async Task MapTracesRotatesAndFillsTheScreen()
+    {
+        var local = Row(500, 42, "editor.exe", Notepad, 30, 2048);
+        local = local with { Peers = [local.Peers[0] with { Ip = "127.0.0.1" }] };
+        await Run(() => Window(() => Frame(local)), async form =>
+        {
+            var map = await OpenMap(form);
+            var canvas = Canvas(map);
+            bool Globe() => (bool)canvas.GetType().GetProperty("Globe")!.GetValue(canvas)!;
+            await Until(() => Press(map, "Trace route").Enabled, "connection");
+            Press(map, "Trace route").PerformClick();
+            var steps = Named(form, "Route steps");
+            await Until(() => steps.RowCount == 2 && steps[1, 0].Value?.ToString() == "Route to 127.0.0.1 · reached", "route");
+            Assert.Equal("127.0.0.1", steps[1, 1].Value);
+            Assert.False(Globe());
+            Press(map, "Hide traces").PerformClick();
+            Press(map, "Show traces").PerformClick();
+            Press(map, "Clear route").PerformClick();
+            Assert.Equal(0, steps.RowCount);
+            var auto = Tree(map).OfType<CheckBox>().Single(c => c.AccessibleName == "Auto trace all active connections");
+            auto.Checked = true;
+            await Until(() => steps.RowCount == 2 && steps[1, 0].Value?.ToString() == "editor.exe to 127.0.0.1 · reached", "automatic route");
+            Assert.Equal("Showing editor.exe (PID 500)", Shown(map));
+            auto.Checked = false;
+            Assert.Equal(0, steps.RowCount);
+
+            Press(map, "3D globe").PerformClick();
+            Assert.True(Globe());
+            float Middle() => ((PointF)canvas.GetType().GetField("center", Hidden)!.GetValue(canvas)!).X;
+            float before = Middle();
+            Press(map, "Turn right").PerformClick();
+            Assert.Equal(before + 30, Middle(), 3);
+            Press(map, "Auto rotate").PerformClick();
+            before = Middle();
+            await Until(() => Math.Abs(Middle() - before) > .5f, "rotation");
+            Press(map, "Full screen").PerformClick();
+            var full = Assert.Single(form.OwnedForms);
+            Assert.Contains(Tree(full), c => ReferenceEquals(c, canvas));
+            Press(full, "Hide details").PerformClick();
+            Assert.False(Tree(full).Single(c => c.AccessibleName == "Map details").Visible);
+            Press(full, "Show details").PerformClick();
+            Press(full, "Exit full").PerformClick();
+            Assert.Empty(form.OwnedForms);
+            Press(map, "Stop rotation").PerformClick();
+            Press(map, "Flat map").PerformClick();
+            Assert.False(Globe());
+            // Actions that open a screen or page leave full screen first.
+            Press(map, "Full screen").PerformClick();
+            full = Assert.Single(form.OwnedForms);
+            Press(full, "Connections").PerformClick();
+            Press(full, "Ping").PerformClick();
+            Assert.Empty(form.OwnedForms);
+            Assert.Contains(Tree(form), c => c.Visible && c.AccessibleName == "Ping");
+            Press(form, "Connections").PerformClick();
+            await Until(() => Press(form, "Trace on 3D globe").Enabled, "chosen connection");
+            Press(form, "Trace on 3D globe").PerformClick();
+            Assert.True(Globe());
+            await Until(() => steps.RowCount == 2, "route from the Connections screen");
+        });
+    }
+
+    [Fact]
+    public async Task MapThemesAndSizesAreReadable() => await Run(() => Window(Usual), async form =>
+    {
+        string? folder = Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE");
+        var palette = (ComboBox)typeof(Dashboard).GetField("palette", Hidden)!.GetValue(form)!;
+        var map = await OpenMap(form);
+        var canvas = (Control)Canvas(map);
+        var body = Tree(form).Single(c => c.GetType().Name == "Stage").Controls[0];
+        try
+        {
+            for (int style = 0; style < 4; style++)
+            {
+                palette.SelectedIndex = style;
+                foreach (var size in new[] { form.MinimumSize, new Size(1340, 930), new Size(1900, 1040) })
+                {
+                    form.Size = size;
+                    foreach (string look in new[] { "Connections", "History", "Routes", "Globe" })
+                    {
+                        if (look == "Globe") Press(map, "3D globe").PerformClick();
+                        else Press(map, look).PerformClick();
+                        if (look == "History") ((ComboBox)Tree(map).Single(c => c.AccessibleName == "Map period")).SelectedIndex = 1;
+                        await Task.Delay(50);
+                        string at = $"{style} {size} {look}";
+                        foreach (var button in Tree(map).OfType<Button>().Where(b => b.Visible))
+                        {
+                            Assert.True(button.Width >= button.GetPreferredSize(Size.Empty).Width - 14, $"{at}: {button.Text} is cut off");
+                            Assert.True(button.Left >= 0 && button.Right <= button.Parent!.ClientSize.Width + 1 && button.Bottom <= button.Parent.ClientSize.Height + 1, $"{at}: {button.Text} is outside");
+                        }
+                        Assert.True(canvas.Width >= 380 && canvas.Height >= 220, $"{at}: map is {canvas.Size}");
+                        // The whole map is on screen and the screen above keeps its lowest working height.
+                        Assert.Equal(body.Height, map.Bottom);
+                        Assert.True(body.Bottom <= body.Parent!.ClientSize.Height, $"{at}: map ends at {body.Bottom} of {body.Parent.ClientSize.Height}");
+                        Assert.False(((ScrollableControl)body.Parent).HorizontalScroll.Visible, at);
+                        Assert.True(map.Height <= form.ClientSize.Height && Screen(form).Height >= 528, at);
+                        if (folder != null)
+                        {
+                            await Task.Delay(300);
+                            using var shot = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
+                            form.Controls[0].DrawToBitmap(shot, form.Controls[0].Bounds);
+                            shot.Save(Path.Combine(folder, $"m{style}-{look}-{size.Width}.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        if (look == "History") Press(map, "Back to live").PerformClick();
+                        if (look == "Globe") Press(map, "Flat map").PerformClick();
+                    }
+                }
+            }
+        }
+        finally { palette.SelectedIndex = 0; }
+    });
+
     [Fact]
     public async Task EveryThemeAndSizeIsReadable() => await Run(() => Window(Usual), async form =>
     {

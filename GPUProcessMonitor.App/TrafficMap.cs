@@ -8,7 +8,7 @@ namespace GPUProcessMonitor.App;
 internal sealed partial class TrafficMap : Form
 {
     private readonly MapCanvas canvas = new();
-    private readonly Button traceVisibility=Theme.Button("Hide traces");
+    private readonly Button traceVisibility;
 
     private void SetTraceVisibility(bool enabled,bool hidden=false)
     {
@@ -16,6 +16,7 @@ internal sealed partial class TrafficMap : Form
         traceVisibility.Enabled=enabled;
         traceVisibility.Text=!enabled?"Trace off":canvas.TracesHidden?"Show traces":"Hide traces";
         traceVisibility.ForeColor=canvas.TracesHidden?Mint:Ink;
+        if(links!=null) traceVisibility.Visible=enabled;
         canvas.Invalidate();
     }
     private bool resumeGlobe;
@@ -31,22 +32,90 @@ internal sealed partial class TrafficMap : Form
         DefaultCellStyle = new() { BackColor = Theme.Panel, ForeColor = Ink, SelectionBackColor = Selected },
         ColumnHeadersDefaultCellStyle = new() { BackColor = Raised, ForeColor = Soft }
     };
-    private sealed record Link(string Name, ProcessKey Key, IpTraffic Ip, Country? Place);
+    private sealed record Link(string Name, ProcessKey Key, IpTraffic Ip, Country? Place, string Ports = "");
     private Link[] rows = [];
     private Snapshot? data;
     private WorldData? world;
     private ProcessKey? filter;
     private Country? country;
-    private readonly Button countryButton = Theme.Button("All countries");
+    private readonly Button countryButton;
     private readonly Dictionary<int,(double? Down, double? Up)> totals = [];
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 42 };
     private readonly Button scope = Theme.Button("All processes");
 
     public TrafficMap(MapArchive? archive) : this(archive, false) { }
 
-    internal TrafficMap(MapArchive? archive, bool embedded)
+    internal TrafficMap(MapArchive? archive, bool embedded, MapLinks? links = null)
     {
         this.archive = archive;
+        this.links = links;
+        // The fold-out map uses the rounded buttons of the new window.
+        Button Make(string text) => links == null ? Theme.Button(text) : new RoundButton(text);
+        traceVisibility = Make("Hide traces");
+        clearTrace = Make("Clear route");
+        rotation = Make("Auto rotate");
+        rotationOptions = Make("1× ▾");
+        expand = Make("Full screen");
+        play = Make("Replay");
+        summary = Make("Totals");
+        reload = Make("Refresh");
+        countryButton = Make("All countries");
+        if (links == null) BuildWindow(embedded);
+        else BuildFold(links);
+        clearTrace.Click+=(_,_)=>ClearTrace();
+        Disposed+=(_,_)=>traceRequest?.Cancel();
+        search.TextChanged += (_, _) => RefreshLinks();
+        clock.Tick += (_, _) => MotionTick();
+        Shown += async (_, _) =>
+        {
+            if (!embedded && links == null) Theme.DarkTitle(this);
+            try
+            {
+                world = await WorldData.Shared.Value;
+                if (IsDisposed) return;
+                canvas.World = world;
+                RefreshLinks();
+                clock.Enabled = canvas.Motion;
+            }
+            catch (Exception ex) { if (!IsDisposed) status.Text = ex.Message; }
+        };
+        Disposed += (_, _) => clock.Dispose();
+    }
+
+    private void ToggleMotion(Button animate)
+    {
+        canvas.Motion = !canvas.Motion;
+        if(!canvas.Motion) Rotate(false);
+        animate.Text = canvas.Motion ? "Pause motion" : "Resume motion";
+        clock.Enabled = canvas.Motion;
+        canvas.Invalidate();
+    }
+
+    private void ApplyView(View v, Button globe, Button animate)
+    {
+        canvas.Restore(v);
+        globe.Text=!v.Globe ? "3D globe" : links==null ? "2D map" : "Flat map";
+        lapSeconds=laps.Contains(v.LapSeconds)?v.LapSeconds:40;
+        westward=v.Westward;
+        startMode=Math.Clamp(v.StartMode,0,2);
+        spinOnExpand=v.SpinOnExpand;
+        SyncRotationOptions();
+        Rotate(v.Globe && (startMode==1 || startMode==0 && v.Rotating));
+        if(!rotating) return;
+        if(!canvas.Motion) ToggleMotion(animate);
+        canvas.OrbitStart();
+    }
+
+    private void ToggleGlobe(float ratio=.625f)
+    {
+        var resume=canvas.Globe && rotating;
+        RestoreView(ReadView() with { Globe=!canvas.Globe, Rotating=false, Columns=null, Ratio=ratio });
+        if(!canvas.Globe) resumeGlobe=resume;
+        else if(resumeGlobe && country==null) Rotate(true);
+    }
+
+    private void BuildWindow(bool embedded)
+    {
         Text = "GPU Monitor   /   World map";
         StartPosition = FormStartPosition.CenterScreen;
         Font = Face(10);
@@ -63,14 +132,7 @@ internal sealed partial class TrafficMap : Form
         scope.Click += (_, _) => ShowProcess(null);
         bar.Controls.Add(scope);
         var animate = Theme.Button("Pause motion");
-        animate.Click += (_, _) =>
-        {
-            canvas.Motion = !canvas.Motion;
-            if(!canvas.Motion) Rotate(false);
-            animate.Text = canvas.Motion ? "Pause motion" : "Resume motion";
-            clock.Enabled = canvas.Motion;
-            canvas.Invalidate();
-        };
+        animate.Click += (_, _) => ToggleMotion(animate);
         bar.Controls.Add(animate);
         bar.Controls.Add(expand);
         layout.Controls.Add(bar);
@@ -139,28 +201,11 @@ internal sealed partial class TrafficMap : Form
             LapSeconds=lapSeconds,Westward=westward,StartMode=startMode,SpinOnExpand=spinOnExpand };
         RestoreView = v =>
         {
-            canvas.Restore(v);
-            globe.Text=v.Globe ? "2D map" : "3D globe";
-            lapSeconds=laps.Contains(v.LapSeconds)?v.LapSeconds:40;
-            westward=v.Westward;
-            startMode=Math.Clamp(v.StartMode,0,2);
-            spinOnExpand=v.SpinOnExpand;
-            SyncRotationOptions();
-            Rotate(v.Globe && (startMode==1 || startMode==0 && v.Rotating));
-            if(rotating)
-            {
-                if(!canvas.Motion) animate.PerformClick();
-                canvas.OrbitStart();
-            }
+            ApplyView(v,globe,animate);
             if(screen==null) Split(v.Ratio);
             v.Columns?.Apply(grid);
         };
-        globe.Click += (_,_)=>{
-            var resume=canvas.Globe && rotating;
-            RestoreView(ReadView() with { Globe=!canvas.Globe, Rotating=false, Columns=null, Ratio=ratio });
-            if(!canvas.Globe) resumeGlobe=resume;
-            else if(resumeGlobe && country==null) Rotate(true);
-        };
+        globe.Click += (_,_)=>ToggleGlobe(ratio);
         resumeMotion=animate.PerformClick;
         clearTrace.Visible=false;
         SetupPresentation(layout,lower,animate,Split,()=>ratio);
@@ -201,11 +246,7 @@ internal sealed partial class TrafficMap : Form
         {
             if (!InHistory || e.RowIndex < 0 || e.RowIndex >= historical.Length) return;
             var row = historical[e.RowIndex];
-            var start = row.Key.CreatedFileTime is long t && t is > 0 and <= 2650467743999999999
-                ? DateTime.FromFileTime(t).ToString("G") : "Unknown";
-            e.ToolTipText = $"{row.Name}   PID {row.Key.Pid}   •   Started {start}\n" +
-                $"{row.Bytes.Down:N0} bytes received   •   {row.Bytes.Up:N0} bytes sent\n" +
-                string.Join("   ·   ",new[] {row.Place,row.Ip,row.Dns}.Where(s => s.Length > 0));
+            e.ToolTipText = HistoryTip(row);
         };
         grid.CellDoubleClick += (_, e) =>
         {
@@ -239,24 +280,6 @@ internal sealed partial class TrafficMap : Form
         footer.Controls.Add(actions);
         SetupAutoTrace();
         layout.Controls.Add(footer);
-        clearTrace.Click+=(_,_)=>ClearTrace();
-        Disposed+=(_,_)=>traceRequest?.Cancel();
-        search.TextChanged += (_, _) => RefreshLinks();
-        clock.Tick += (_, _) => MotionTick();
-        Shown += async (_, _) =>
-        {
-            if (!embedded) Theme.DarkTitle(this);
-            try
-            {
-                world = await WorldData.Shared.Value;
-                if (IsDisposed) return;
-                canvas.World = world;
-                RefreshLinks();
-                clock.Enabled = canvas.Motion;
-            }
-            catch (Exception ex) { if (!IsDisposed) status.Text = ex.Message; }
-        };
-        Disposed += (_, _) => clock.Dispose();
     }
 
     private void SelectCountry(Country? place)
@@ -265,6 +288,7 @@ internal sealed partial class TrafficMap : Form
         showRows?.Invoke(place!=null);
         country = place;
         canvas.SelectPlace(place);
+        if (links != null) { ShowPlace(); RefreshLinks(); return; }
         countryButton.Text = place == null ? "All countries" : place.Name + "   ×";
         countryButton.ForeColor = place == null ? Ink : Mint;
         grid.Columns[2].Visible = place == null;
@@ -290,7 +314,8 @@ internal sealed partial class TrafficMap : Form
     public void Present(Snapshot frame)
     {
         data = frame;
-        if (InHistory) return;
+        // A folded map keeps the newest reading and draws nothing.
+        if (InHistory || links != null && !canvas.Visible) return;
         timeText.Text = archive?.Enabled != true ? "Recording off" :
             archive.Error != null ? "Recording error" :
             frame.NetworkSeconds.HasValue ? "●  Recording locally" : "Waiting for rates";
@@ -305,12 +330,20 @@ internal sealed partial class TrafficMap : Form
         if (data == null) return;
         string term = search.Text.Trim();
         var matches = data.Network.Where(p => filter == null || filter == p.Info.Key)
-            .SelectMany(p => IpTraffic.Group(p).Select(ip => new Link(p.Info.Name,p.Info.Key,ip,world.Locate(ip.Ip))))
+            .SelectMany(p => IpTraffic.Group(p).Select(ip => new Link(p.Info.Name,p.Info.Key,ip,world.Locate(ip.Ip),links == null ? "" : Ports(p,ip.Ip))))
             .Where(r => country == null || r.Place == country)
             .Where(r => term.Length == 0 || $"{r.Name} {r.Key.Pid} {r.Ip.Label} {r.Place?.Name}".Contains(term, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(r => r.Ip.Down + r.Ip.Up).ThenBy(r => r.Ip.Ip).ToArray();
         totals.Clear();
         rows = matches;
+        if (links != null)
+        {
+            ShowConnections();
+            canvas.UpdateLinks(rows);
+            ObserveRoutes();
+            ShowFoldStatus();
+            return;
+        }
         static double? RateSum(IEnumerable<double?> rates)
         {
             double sum = 0;
@@ -360,6 +393,9 @@ internal sealed partial class TrafficMap : Form
         public int ReplayInterval = 1000;
         public WorldData? World;
         internal bool TracesHidden;
+        // Only the fold-out map lets a click on a line choose its country.
+        internal bool PickLines;
+        private readonly List<(PointF[] Points, Country Target)> lines = [];
         private bool ShowRoutes=>!TracesHidden && (destination!=null || Paths!=null);
         public bool Active => ShowRoutes ? Paths is { Length:>0 } || trace.Count>0 : flows.Any(f => f.Down + f.Up > 0);
         public MapCanvas()
@@ -426,6 +462,7 @@ internal sealed partial class TrafficMap : Form
                 }
             }
             PointF hub = new(Width/2f, Height-31);
+            lines.Clear();
             if(!ShowRoutes) foreach (var f in flows.Reverse())
             {
                 PointF target = Project(f.Target.Position);
@@ -440,6 +477,7 @@ internal sealed partial class TrafficMap : Form
                         float u = 1-t;
                         return new(u*u*hub.X+2*t*u*mid.X+t*t*target.X,u*u*hub.Y+2*t*u*mid.Y+t*t*target.Y);
                     }
+                    if (PickLines) lines.Add(([.. Enumerable.Range(0,25).Select(i => At(i/24f))],f.Target));
                     var c1 = At(0);
                     using var pen = new Pen(Color.FromArgb(145,color), (float)Math.Clamp(Math.Log10(speed+1)/2,1,4));
                     g.DrawBezier(pen,c1,new PointF((hub.X+2*mid.X)/3,(hub.Y+2*mid.Y)/3),

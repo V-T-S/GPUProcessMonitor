@@ -175,7 +175,7 @@ internal sealed partial class TrafficMap
             }
             foreach(var (pt,hop,color) in visibleLabels) TimeLabel(g,pt,hop,color,boxes);
             InspectPaths?.Invoke(ready,segments,dots,markers.Count,visibleLabels.Count);
-            TextRenderer.DrawText(g,$"{ready}/{Paths.Length} routes  •  Hop details for all times",Font,
+            TextRenderer.DrawText(g,$"{ready}/{Paths.Length} routes  •  {(PickLines?"Routes tab":"Hop details")} for all times",Font,
                 new Rectangle(4,Height-24,Math.Max(1,Width/2-52),23),Theme.Soft,Theme.Background,
                 TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter);
         }

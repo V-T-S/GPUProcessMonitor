@@ -10,7 +10,7 @@ internal sealed partial class TrafficMap
     private readonly ComboBox period = Combo("Map period","Live","Last hour","Last 24 hours","Last 7 days");
     private readonly ComboBox grouping = Combo("Group history","IP and domain","By process","By country","By IP","By domain");
     private readonly ComboBox speed = Combo("Replay speed","1×","2×","4×","8×");
-    private readonly Button play = Theme.Button("Replay"), summary = Theme.Button("Totals"), reload = Theme.Button("Refresh");
+    private readonly Button play, summary, reload;
     private readonly TrackBar timeline = new() { Dock = DockStyle.Fill, TickStyle = TickStyle.None,
         Minimum = 0, Maximum = 1, AccessibleName = "Replay timeline", Margin = new(6,10,6,0) };
     private readonly Label timeText = Theme.Label("",9);
@@ -43,8 +43,14 @@ internal sealed partial class TrafficMap
         for (int i = 0; i < items.Length; i++) head.Controls.Add(items[i],i,0);
         head.Controls.Add(help,1,0);
         head.SetColumnSpan(help,5);
-        SetHistoryControls(false);
+        WireHistory();
         period.SelectedIndexChanged += (_, _) => help.Visible = !InHistory;
+        return line;
+    }
+
+    private void WireHistory()
+    {
+        SetHistoryControls(false);
         period.SelectedIndexChanged += async (_, _) => await LoadHistory();
         reload.Click += async (_, _) => await LoadHistory();
         grouping.SelectedIndexChanged += (_, _) => DrawHistory();
@@ -64,7 +70,6 @@ internal sealed partial class TrafficMap
             Seek(position+1);
         };
         Disposed += (_, _) => { reading?.Cancel(); replay.Dispose(); };
-        return line;
     }
 
     private void SetHistoryControls(bool available)
@@ -74,6 +79,7 @@ internal sealed partial class TrafficMap
         timeText.ForeColor = Soft;
         reload.Enabled = InHistory;
         timeText.Text = InHistory ? "" : archive == null || !archive.Enabled ? "Recording off" : "Live  •  7-day history";
+        if (links != null) ShowHistoryRows();
     }
 
     private void StopReplay() { replay.Stop(); play.Text = "Replay"; }
@@ -107,7 +113,8 @@ internal sealed partial class TrafficMap
             return;
         }
         historical = [];
-        grid.RowCount = 0;
+        if (links == null) grid.RowCount = 0;
+        else ShowPast();
         canvas.UpdateLinks([]);
         status.Text = "Reading local history…";
         if (archive == null) { status.Text = "No map archive in this session."; return; }
@@ -143,6 +150,15 @@ internal sealed partial class TrafficMap
         double value = bytes;
         while (value >= 1024 && i < units.Length-1) { value /= 1024; i++; }
         return i == 0 ? $"{bytes:N0} B" : $"{value:N2} {units[i]}";
+    }
+
+    private static string HistoryTip(HistoricRow row)
+    {
+        var start = row.Key.CreatedFileTime is long t && t is > 0 and <= 2650467743999999999
+            ? DateTime.FromFileTime(t).ToString("G") : "Unknown";
+        return $"{row.Name}   PID {row.Key.Pid}   •   Started {start}\n" +
+            $"{row.Bytes.Down:N0} bytes received   •   {row.Bytes.Up:N0} bytes sent\n" +
+            string.Join("   ·   ",new[] {row.Place,row.Ip,row.Dns}.Where(s => s.Length > 0));
     }
 
     private object HistoryCell(int index, int column)
@@ -189,9 +205,13 @@ internal sealed partial class TrafficMap
         }
         historical = groups.Select(k => new HistoricRow(k.Key.Name,k.Key.Key,k.Key.Place,k.Key.Ip,k.Key.Dns,k.Value))
             .OrderByDescending(r => r.Bytes.Down+r.Bytes.Up).ThenBy(r => r.Name).ToArray();
-        grid.RowCount = historical.Length;
-        grid.ClearSelection();
-        grid.Invalidate();
+        if (links == null)
+        {
+            grid.RowCount = historical.Length;
+            grid.ClearSelection();
+            grid.Invalidate();
+        }
+        else ShowPast();
         canvas.UpdateLinks(routes.Select(r => new Link("",default,new IpTraffic("","","",r.Value.Down,r.Value.Up),r.Key)).ToArray());
         string warning = slice.Missing > 0 || recorded.DamagedBlocks > 0 ? "   •   Partial data" : "";
         if (archive?.Error != null) warning = "   •   " + archive.Error;

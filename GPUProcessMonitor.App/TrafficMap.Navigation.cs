@@ -49,6 +49,12 @@ internal sealed partial class TrafficMap
             ZoomChanged?.Invoke(scale);
         }
 
+        public void Turn(float degrees)
+        {
+            Interacting?.Invoke();
+            MoveTo(new(center.X+degrees,center.Y));
+        }
+
         public void ZoomBy(float factor, PointF? anchor = null)
         {
             Interacting?.Invoke();
@@ -75,12 +81,25 @@ internal sealed partial class TrafficMap
                 float d = dx*dx+dy*dy;
                 if (d < best) { best = d; nearest = flow.Target; }
             }
+            if (nearest == null)
+                foreach (var (points,target) in lines)
+                    for (int i = 1; i < points.Length; i++)
+                    {
+                        // Distance from the click to this piece of the line.
+                        float vx = points[i].X-points[i-1].X, vy = points[i].Y-points[i-1].Y;
+                        float wx = point.X-points[i-1].X, wy = point.Y-points[i-1].Y;
+                        float part = Math.Clamp((wx*vx+wy*vy)/Math.Max(.001f,vx*vx+vy*vy),0,1);
+                        float px = wx-part*vx, py = wy-part*vy;
+                        if (px*px+py*py < best) { best = px*px+py*py; nearest = target; }
+                    }
             return nearest ?? World?.At(Unproject(point));
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            // Zooming must not also scroll the page around the map.
+            if (e is HandledMouseEventArgs wheel) wheel.Handled = true;
             ZoomBy(MathF.Pow(1.25f, e.Delta/120f),e.Location);
         }
 

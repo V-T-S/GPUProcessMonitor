@@ -2,7 +2,7 @@ namespace GPUProcessMonitor.App;
 
 internal sealed partial class TrafficMap
 {
-    private readonly Button rotationOptions=Theme.Button("1× ▾");
+    private readonly Button rotationOptions;
     private static readonly int[] laps=[160,80,40,20,10];
     private int lapSeconds=40, startMode;
     private bool westward, spinOnExpand;
@@ -10,7 +10,7 @@ internal sealed partial class TrafficMap
 
     private void SyncRotationOptions()
     {
-        rotationOptions.Text=$"{40d/lapSeconds:0.##}× ▾";
+        rotationOptions.Text=(links==null?"":"Rotation options: ")+$"{40d/lapSeconds:0.##}× ▾";
         rotationOptions.AccessibleDescription=$"{lapSeconds} seconds per revolution, {(westward?"west":"east")}";
         foreach(var update in rotationChecks) update();
     }

@@ -77,6 +77,8 @@ public sealed partial class Dashboard : Form
         };
         table.SortChanged += PresentRows;
         table.SelectionChanged += (_, _) => { if (!table.Updating) ShowProcess(); };
+        // The selection can change just before the current row does.
+        if (modern) table.CurrentCellChanged += (_, _) => { if (!table.Updating) ShowProcess(); };
         pause.Click += (_, _) => Toggle();
         hints.SetToolTip(status, "Click for diagnostics");
         status.Cursor = Cursors.Hand;
@@ -230,6 +232,13 @@ public sealed partial class Dashboard : Form
     private TrafficMap? trafficMap;
     internal void ShowMap(ProcessKey? key)
     {
+        if (modern)
+        {
+            var map = OpenMap();
+            if (key is { } chosen) map.Pin(chosen, NameOf(chosen));
+            else map.ShowEveryProcess();
+            return;
+        }
         if (trafficMap == null || trafficMap.IsDisposed)
         {
             trafficMap = new TrafficMap(archive);
@@ -360,6 +369,7 @@ public sealed partial class Dashboard : Form
     private void ShowProcess()
     {
         if (!inFull) PlotHistory();
+        if (modern) FollowMap();
         var p = table.Selected;
         actions.Enabled = p != null;
         name.Text = p?.Info.Name ?? "No matching process";

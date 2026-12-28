@@ -7,7 +7,7 @@ namespace GPUProcessMonitor.App;
 
 internal sealed partial class TrafficMap
 {
-    private readonly Button clearTrace=Theme.Button("Clear route");
+    private readonly Button clearTrace;
     private CancellationTokenSource? traceRequest;
     private sealed record RouteHop(int Number,string Address,string Time,Country? Place);
 
@@ -18,9 +18,12 @@ internal sealed partial class TrafficMap
         canvas.ResetTrace(null);
         clearTrace.Visible=false;
         SetTraceVisibility(false);
+        refreshDetails?.Invoke();
     }
 
-    internal async void TraceGlobe(IPAddress destination)
+    internal void TraceGlobe(IPAddress destination)=>RunTrace(destination,true);
+
+    private async void RunTrace(IPAddress destination,bool globe)
     {
         autoTrace.Checked=false;
         ClearTrace();
@@ -33,11 +36,12 @@ internal sealed partial class TrafficMap
             var geography=await WorldData.Shared.Value;
             if(token.IsCancellationRequested || IsDisposed) return;
             SelectCountry(null);
-            ShowProcess(null);
+            if(links==null) ShowProcess(null);
             var target=geography.Locate(destination.ToString());
             var center=target?.Position??new PointF(0,14);
+            if(!globe) center=new(0,14);
             int previousMode=startMode;
-            RestoreView(ReadView() with { Globe=true,Zoom=1,X=center.X,Y=center.Y,Columns=null,Rotating=false,StartMode=2 });
+            RestoreView(ReadView() with { Globe=globe,Zoom=1,X=center.X,Y=center.Y,Columns=null,Rotating=false,StartMode=2 });
             startMode=previousMode;
             SyncRotationOptions();
             Rotate(false);
@@ -46,7 +50,8 @@ internal sealed partial class TrafficMap
             if(!canvas.Motion) resumeMotion?.Invoke();
             canvas.ResetTrace(destination.ToString());
             canvas.FrameDestination(target);
-            await CollectRoute(destination,geography,canvas.AddHop,token);
+            refreshDetails?.Invoke();
+            await CollectRoute(destination,geography,hop=>{ canvas.AddHop(hop); refreshDetails?.Invoke(); },token);
         }
         catch(OperationCanceledException) { }
         catch(Exception e) when(e is PingException or InvalidOperationException or System.Net.Sockets.SocketException)
@@ -55,7 +60,7 @@ internal sealed partial class TrafficMap
         }
         finally
         {
-            if(traceRequest==request) { traceRequest=null; canvas.FinishTrace(); }
+            if(traceRequest==request) { traceRequest=null; canvas.FinishTrace(); if(!IsDisposed) refreshDetails?.Invoke(); }
         }
     }
 
@@ -95,6 +100,9 @@ internal sealed partial class TrafficMap
         private bool tracing;
         public Action<RouteHop,string,List<PointF>,PointF>? InspectHop;
         public int HopCount=>trace.Count;
+        public IReadOnlyList<RouteHop> Trace=>trace;
+        public string? Destination=>destination;
+        public bool Tracing=>tracing;
         public void FinishTrace() => tracing=false;
         public void ResetTrace(string? address)
         {

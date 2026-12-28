@@ -7,7 +7,7 @@ namespace GPUProcessMonitor.App;
 // What the screen needs from the window around it.
 internal sealed record ActivityLinks(Func<BehaviorMonitor?> Monitor, AlertReviews Reviews, Func<ProcessKey, Entry?> Find,
     Func<Snapshot?> Sample, Func<string?, Bitmap?> Icon, Action<string> Connections, Action<Entry> End, Action<string> OpenLocation,
-    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error);
+    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error, Action ScopeChanged);
 
 // Activity & evidence: the process, its events, and the evidence beside them.
 internal sealed class ActivityScreen : TableLayoutPanel
@@ -310,6 +310,8 @@ internal sealed class ActivityScreen : TableLayoutPanel
 
     private Entry? Program() => process is { } key ? links.Find(key) : null;
 
+    public ProcessKey? Subject => process;
+
     public void FocusProcess(ProcessKey? key)
     {
         process = key;
@@ -323,6 +325,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
         alertsOnly.Checked = false;
         syncing = false;
         Present();
+        links.ScopeChanged();
     }
 
     private async Task LoadHistory()
