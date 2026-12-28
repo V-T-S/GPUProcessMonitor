@@ -17,14 +17,16 @@ internal sealed class ConnectionDiagnostics : Form
     private readonly CheckBox repeat=new(){Text="Every 3 seconds",Dock=DockStyle.Fill,ForeColor=Soft};
     private CancellationTokenSource? running;
 
-    public static void Attach(DataGridView grid,Func<int,string?> getIp,Action<IPAddress> globe)
+    public static void Attach(DataGridView grid,Func<int,string?> getIp,Action<IPAddress> globe,Action<IPAddress,bool>? open=null)
     {
         var menu=new ContextMenuStrip { Renderer=new Dashboard.LayoutRenderer(),ShowImageMargin=false };
         grid.Disposed+=(_,_)=>menu.Dispose();
         IPAddress? selected=null;
         void Open(bool route)
         {
-            if(selected==null || grid.TopLevelControl is not Form parent) return;
+            if(selected==null) return;
+            if(open!=null) { open(selected,route); return; }
+            if(grid.TopLevelControl is not Form parent) return;
             var dialog=new ConnectionDiagnostics(selected,route);
             dialog.Show(parent);
         }

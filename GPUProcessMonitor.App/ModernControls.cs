@@ -34,6 +34,7 @@ internal sealed class RoundButton : Button
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
         UseVisualStyleBackColor = false;
+        UseMnemonic = false;
         Cursor = Cursors.Hand;
         Margin = new(0, 0, 6, 5);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);

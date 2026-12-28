@@ -47,18 +47,22 @@ internal sealed partial class CompareWindow : Form
     private readonly Action<string> showPeers;
     private readonly Action<ProcessKey?>? activity;
     private void Connections(Entry entry) => showPeers($"pid:{entry.Key.Pid}");
+    // Set when this is a screen of the new window: details open in that window too.
+    private readonly Action<Entry>? openDetails;
     private void Inspect(Entry entry)
     {
+        if (openDetails != null) { openDetails(entry); return; }
         var dialog = new ProcessDetails(entry, current?.Timestamp, Connections, activity);
         if (Owner?.ShowInTaskbar == false) { dialog.StartPosition = FormStartPosition.Manual; dialog.Location = Location; }
         dialog.Show(TopLevelControl as Form ?? this);
     }
 
-    public CompareWindow(Queue<Overview> history, Action<string> showPeers, bool remember, Action<ProcessKey?> showMap, bool embedded = false, Action<ProcessKey?>? activity = null)
+    public CompareWindow(Queue<Overview> history, Action<string> showPeers, bool remember, Action<ProcessKey?> showMap, bool embedded = false, Action<ProcessKey?>? activity = null, Action<Entry>? openDetails = null)
     {
         this.history = history;
         this.showPeers = showPeers;
         this.activity = activity;
+        this.openDetails = openDetails;
         HandleCreated += (_, _) => icons ??= new IconCache(this);
         Disposed += (_, _) => icons?.Dispose();
         Text = "GPU Monitor   /   Compare";
@@ -72,7 +76,7 @@ internal sealed partial class CompareWindow : Form
         layout.Padding = new(10, 4, 10, 4);
         Controls.Add(layout);
         var top = Theme.Layout([152,-1,140,208,110], -1);
-        top.Controls.Add(Grip = Theme.Label(embedded ? "⠿ Resources" : "Compare", embedded ? 15 : 17, true));
+        top.Controls.Add(Grip = Theme.Label(embedded && openDetails == null ? "⠿ Resources" : "Compare", embedded && openDetails == null ? 15 : 17, true));
         top.Controls.Add(device);
         var customize = Theme.Button("Choose panels…");
         top.Controls.Add(customize);
@@ -208,7 +212,7 @@ internal sealed partial class CompareWindow : Form
         if (values?[0] == null && data.NetworkStatus.StartsWith("Network rates need elevated", StringComparison.Ordinal))
         {
             totals[0].Text = "Rates unavailable";
-            details[0].Text = "Choose Enable rates… on the dashboard";
+            details[0].Text = openDetails != null ? "Needs administrator access" : "Choose Enable rates… on the dashboard";
         }
         totals[1].Text = GiB(gpu?.Dedicated);
         details[1].Text = $"of {GiB(gpu?.Device.DedicatedCapacity)}   •   Shared {GiB(gpu?.Shared)}";

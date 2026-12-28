@@ -33,6 +33,21 @@ internal class ThemedGrid : DataGridView
         _=new ScrollSkin(VerticalScrollBar);
         _=new ScrollSkin(HorizontalScrollBar);
     }
+    // The grid adjusts shared widths step by step, so after many resizes, or one while hidden,
+    // columns can be wider than the grid or lose their share. Divide the width again instead.
+    protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); FitColumns(); }
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); FitColumns(); }
+    private void FitColumns()
+    {
+        if(!Visible || !IsHandleCreated) return;
+        var shared=Columns.Cast<DataGridViewColumn>().FirstOrDefault(c=>c.Visible &&
+            c.InheritedAutoSizeMode==DataGridViewAutoSizeColumnMode.Fill && c.Width>c.MinimumWidth);
+        if(shared==null) return;
+        // Setting a share makes the grid divide the width again.
+        float weight=shared.FillWeight;
+        shared.FillWeight=weight+1;
+        shared.FillWeight=weight;
+    }
     // Keep native hit testing, track paging, keyboard and accessibility.
     private sealed class ScrollSkin : NativeWindow
     {

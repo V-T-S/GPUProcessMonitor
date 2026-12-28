@@ -9,7 +9,7 @@ public sealed partial class Dashboard
     private readonly Dictionary<(ProcessKey Key, string Protocol, string Ip, int Port), PeerTotal> peers = [];
     private Form? peerDialog;
     private Action? updatePeers;
-    private TextBox? peerFilter;
+    private PeersView? peerView;
     private DateTimeOffset latestPeers;
 
     private sealed class PeerTotal(string name)
@@ -48,11 +48,28 @@ public sealed partial class Dashboard
         updatePeers?.Invoke();
     }
 
+    private IEnumerable<PeersView.Row> PeerRows() => peers.OrderByDescending(x => x.Value.Last).Select(x => new PeersView.Row(
+        x.Key.Key, x.Value.Name, x.Key.Protocol, x.Key.Ip, x.Key.Port,
+        x.Value.Last == latestPeers ? x.Value.DownloadRate : null, x.Value.Last == latestPeers ? x.Value.UploadRate : null,
+        x.Value.Domains, x.Value.Down, x.Value.Up, x.Value.Last, x.Value.Down == null ? "Unknown" : x.Value.Partial ? "Partial" : "Measured"));
+
+    private void TraceOnGlobe(System.Net.IPAddress ip)
+    {
+        ShowMap(null);
+        trafficMap!.TraceGlobe(ip);
+    }
+
     private void ShowPeers(string search)
     {
+        if (modern)
+        {
+            ShowScreen("Connections");
+            peersScreen!.Search = search;
+            return;
+        }
         if (peerDialog != null)
         {
-            if (peerFilter != null) peerFilter.Text = search;
+            if (peerView != null) peerView.Search = search;
             peerDialog.Activate();
             return;
         }
@@ -61,76 +78,77 @@ public sealed partial class Dashboard
             Padding = new(12), Font = Face(10), AutoScaleMode = AutoScaleMode.Dpi };
         if (!ShowInTaskbar) { form.StartPosition = FormStartPosition.Manual; form.Location = Location; form.ShowInTaskbar = false; }
         peerDialog = form;
-        var layout = Theme.Layout([-1], 38, -1, 42);
-        var find = new TextBox { Text = search, PlaceholderText = "Filter process, PID, address, port or DNS candidate",
-            BackColor = Raised, ForeColor = Ink, Dock = DockStyle.Fill };
-        peerFilter = find;
-        var grid = new ThemedGrid { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false, RowHeadersVisible = false, BackgroundColor = Theme.Panel,
-            GridColor = Theme.Line, BorderStyle = BorderStyle.None, EnableHeadersVisualStyles = false,
-            ColumnHeadersDefaultCellStyle = new() { BackColor = Raised, ForeColor = Ink },
-            DefaultCellStyle = new() { BackColor = Theme.Panel, ForeColor = Ink, SelectionBackColor = Selected },
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect, ColumnHeadersHeight = 35 };
-        string[] headers = ["Process","PID","Type","Remote IP","Port","Down/s","Up/s","DNS candidates","Down (B)","Up (B)","Last seen","Coverage"];
-        int[] widths = [146,65,58,143,60,100,100,185,95,95,90,96];
-        for (int i = 0; i < headers.Length; i++)
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = headers[i], Width = widths[i],
-                SortMode = DataGridViewColumnSortMode.Automatic, ValueType = i is 5 or 6 ? typeof(double) : i is 8 or 9 ? typeof(long) :
-                i is 1 or 4 ? typeof(int) : typeof(string) });
-        grid.CellFormatting += (_, e) =>
-        {
-            if(e.ColumnIndex==3 && e.Value is string address)
-            {
-                e.Value=LiveLatency.Shared.Display(address);
-                e.FormattingApplied=true;
-            }
-            if (e.ColumnIndex is 5 or 6)
-            {
-                e.Value = ProcessTable.Speed(e.Value as double?);
-                e.FormattingApplied = true;
-            }
-        };
-        ConnectionDiagnostics.Attach(grid,i=>i<grid.RowCount?grid[3,i].Value?.ToString():null,ip=>{ ShowMap(null); trafficMap!.TraceGlobe(ip); });
-        var filters=Theme.Layout([-1,120],-1);
-        filters.Controls.Add(find);
-        var latency=LiveLatency.Shared.Toggle(grid);
-        void FitIp()=>grid.Columns[3].Width=LogicalToDeviceUnits(latency.Checked?230:143);
-        latency.CheckedChanged+=(_,_)=>FitIp();
-        FitIp();
-        filters.Controls.Add(latency);
-        layout.Controls.Add(filters);
-        layout.Controls.Add(grid);
-        layout.Controls.Add(Label("Right-click for ping or trace route. Latest 5,000 endpoints · DNS cache matches can be shared. Blank bytes indicate unavailable counters. Totals exclude missed intervals.", 9));
-        form.Controls.Add(layout);
-        void Render()
-        {
-            if (form.IsDisposed || !form.Visible) return;
-            var sort = grid.SortedColumn;
-            var direction = grid.SortOrder;
-            int scroll = grid.FirstDisplayedScrollingRowIndex;
-            grid.Rows.Clear();
-            foreach (var (key, row) in peers.OrderByDescending(x => x.Value.Last))
-            {
-                if (find.Text.StartsWith("pid:", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (key.Key.Pid.ToString() != find.Text[4..].Trim()) continue;
-                }
-                else if (!($"{row.Name} {key.Key.Pid} {key.Protocol} {key.Ip} {key.Port} {row.Domains}")
-                    .Contains(find.Text.Trim(),StringComparison.OrdinalIgnoreCase)) continue;
-                grid.Rows.Add(row.Name, key.Key.Pid, key.Protocol, key.Ip, key.Port,
-                    row.Last == latestPeers ? row.DownloadRate! : null!,
-                    row.Last == latestPeers ? row.UploadRate! : null!, row.Domains ?? "—",
-                    row.Down!, row.Up!, row.Last.LocalDateTime.ToString("HH:mm:ss"), row.Down == null ? "Unknown" :
-                    row.Partial ? "Partial" : "Measured");
-            }
-            if (sort != null) grid.Sort(sort, direction == SortOrder.Descending ?
-                System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending);
-            if (scroll > 0 && scroll < grid.RowCount) grid.FirstDisplayedScrollingRowIndex = scroll;
-        }
-        updatePeers = Render;
-        find.TextChanged += (_, _) => Render();
-        form.Shown += (_, _) => { DarkTitle(form); Render(); };
-        form.FormClosed += (_, _) => { peerDialog = null; peerFilter = null; updatePeers = null; };
+        var view = peerView = new PeersView(PeerRows, [146,65,58,143,60,100,100,185,95,95,90,96], TraceOnGlobe) { Search = search };
+        form.Controls.Add(view);
+        updatePeers = view.Render;
+        form.Shown += (_, _) => { DarkTitle(form); view.Render(); };
+        form.FormClosed += (_, _) => { peerDialog = null; peerView = null; updatePeers = null; };
         form.Show(this);
+    }
+
+    private Control ConnectionsScreen()
+    {
+        var page = Theme.Layout([-1], 44, 0, -1);
+        page.Controls.Add(Label("Connections", 17, true), 0, 0);
+        var scope = new Card([-1, 110, 160, 140], -1) { Visible = false, Padding = new(14, 4, 14, 4), AccessibleName = "Connections of one process" };
+        var who = Label("", 11, true);
+        scope.Controls.Add(who);
+        (ProcessKey Key, string Name)? process = null;
+        void Side(RoundButton button)
+        {
+            button.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            button.Height = 30;
+            button.Margin = new(4, 0, 0, 0);
+            scope.Controls.Add(button);
+        }
+        var activity = new RoundButton("Its activity", () => { if (process is { } p) OpenBehavior(p.Key); }, ButtonLook.Primary);
+        Side(activity);
+        Side(new RoundButton("Show all processes", () => peersScreen!.Search = ""));
+        Side(new RoundButton("Back to Monitor", () => ShowScreen("Monitor")));
+        page.Controls.Add(scope, 0, 1);
+        var card = new Card([-1], -1, 38) { Margin = Padding.Empty };
+        var view = peersScreen = new PeersView(PeerRows, [138,54,46,124,50,84,84,146,80,80,74,78], TraceOnGlobe, ShowPing);
+        updatePeers = view.Render;
+        card.Controls.Add(view);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var needIp = new List<RoundButton>();
+        RoundButton Add(string text, Action click, ButtonLook look = ButtonLook.Normal)
+        {
+            var button = new RoundButton(text, click, look) { AutoSize = true };
+            actions.Controls.Add(button);
+            return button;
+        }
+        void WithIp(string text, Action<System.Net.IPAddress> run) => needIp.Add(Add(text, () =>
+        {
+            if (LiveLatency.Unicast(view.Chosen?.Ip, out var ip)) run(ip);
+        }));
+        WithIp("Ping", ip => ShowPing(ip, false));
+        WithIp("Trace route", ip => ShowPing(ip, true));
+        WithIp("Trace on 3D globe", TraceOnGlobe);
+        var copy = Add("Copy remote IPs", () => Ranking.Copy(string.Join(Environment.NewLine, view.Rows.Select(r => r.Ip).Distinct())));
+        Add("Alert on this IP", () => { }).Enabled = false;
+        Add("Block this IP…", () => { }, ButtonLook.Danger).Enabled = false;
+        card.Controls.Add(actions);
+        page.Controls.Add(card, 0, 2);
+        view.Changed += () =>
+        {
+            bool one = view.Search.StartsWith("pid:", StringComparison.OrdinalIgnoreCase) && int.TryParse(view.Search[4..].Trim(), out _);
+            if (one)
+            {
+                int pid = int.Parse(view.Search[4..].Trim());
+                process = ProcessWith(pid);
+                who.Text = $"Showing only {process?.Name ?? "process"} (PID {pid})";
+                activity.Enabled = process != null;
+            }
+            if (scope.Visible != one)
+            {
+                page.RowStyles[1].Height = one ? LogicalToDeviceUnits(50) : 0;
+                scope.Visible = one;
+            }
+            bool usable = LiveLatency.Unicast(view.Chosen?.Ip, out _);
+            foreach (var button in needIp) button.Enabled = usable;
+            copy.Enabled = view.Grid.RowCount > 0;
+        };
+        return page;
     }
 }

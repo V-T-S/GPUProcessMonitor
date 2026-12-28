@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using GPUProcessMonitor.Core;
 using GPUProcessMonitor.Infrastructure;
 using static GPUProcessMonitor.App.Theme;
@@ -116,20 +115,15 @@ internal sealed class BehaviorWindow : Form
         form.Controls.Add(layout);
         var details = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
             ScrollBars = ScrollBars.Both, BackColor = Theme.Panel, ForeColor = Ink, WordWrap = true,
-            Text = $"Event: {e.Id}\r\nUTC: {e.Time.UtcDateTime:O}\r\nProcess: {e.Process}\r\nPID: {e.Pid}\r\nLifetime FILETIME: {e.CreatedFileTime?.ToString() ?? "unverified"}\r\nProvider: {e.Source}\r\nCategory: {e.Category}\r\nOperation: {e.Operation}\r\nAssessment: {e.Severity}\r\nReason: {e.Reason ?? "None"}\r\n\r\n{e.Evidence}\r\n\r\nOriginal event channel: {e.RecordChannel ?? "Not an Event Log event"}\r\nRecord ID: {e.RecordId?.ToString() ?? "—"}\r\n\r\nNo raw credential values, memory contents or packet bodies collected." };
+            Text = ActivityTools.Describe(e) };
         layout.Controls.Add(details);
         var bottom = Theme.Layout([145,180,-1], -1);
         var copy = Button("Copy evidence"); copy.Click += (_, _) => Clipboard.SetText(details.Text);
         var source = Button("Open event channel");
-        source.Enabled = e.RecordChannel is "Microsoft-Windows-Sysmon/Operational" or "Security" or "System" or "Microsoft-Windows-CAPI2/Operational";
+        source.Enabled = ActivityTools.HasRecord(e);
         source.Click += (_, _) =>
         {
-            try
-            {
-                var args = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "eventvwr.exe")) { UseShellExecute = true };
-                args.ArgumentList.Add("/c:" + e.RecordChannel);
-                Process.Start(args)?.Dispose();
-            }
+            try { ActivityTools.OpenChannel(e); }
             catch (Exception ex) { MessageBox.Show(form, ex.Message); }
         };
         var verify = Button("Verify original record");
@@ -147,87 +141,29 @@ internal sealed class BehaviorWindow : Form
         var key = process ?? Selected()?.Key;
         if (key is not { Verified: true } verified)
         { MessageBox.Show(this, "Select an event with a verified process lifetime, or open Activity & evidence from a process's details."); return; }
-        var sample = snapshot();
-        var ram = sample?.Ram?.Processes.FirstOrDefault(p => p.Key == verified);
-        var net = sample?.Network.FirstOrDefault(p => p.Info.Key == verified);
-        var result = monitor.Options.Enabled(OperationCategory.Memory)
-            ? await Task.Run(() => MemoryRegions.Read(verified)) : new MemoryRegionResult("Memory category disabled.", []);
+        var report = await MemoryReport.Read(monitor, snapshot(), verified);
         if (IsDisposed) return;
         using var form = new Form { Text = $"Memory and CPU · PID {verified.Pid}", Size = new(900, 650),
             StartPosition = FormStartPosition.CenterParent, BackColor = Background, ForeColor = Ink, Font = Face(10) };
-        var report = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both,
-            WordWrap = false, BackColor = Theme.Panel, ForeColor = Ink,
-            Text = $"CPU: {ram?.Cpu:0.##}%   Kernel: {ram?.KernelCpu:0.##}%   User: {ram?.UserCpu:0.##}%   Threads: {ram?.Threads}   Handles: {ram?.Handles}\r\n" +
-                $"Working set: {ram?.WorkingSet:N0} bytes\r\n" +
-                string.Join("\r\n", net?.Peers.Select(p => $"{p.Protocol} {p.Ip}:{p.Port} {p.DnsCandidates}") ?? []) +
-                $"\r\n\r\n{result.Status}\r\nMemory map metadata only; not actual read/write targets.\r\n\r\n" +
-                string.Join("\r\n", result.Regions.Select(r => r.Describe)) };
-        var layout = Theme.Layout([-1], -1, 48);
-        layout.Controls.Add(report);
-        var export = Button("Export memory / CPU report");
-        export.Click += async (_, _) =>
-        {
-            using var output = new SaveFileDialog { Filter = "Markdown (*.md)|*.md|CSV (*.csv)|*.csv",
-                FileName = $"memory-pid-{verified.Pid}-{DateTime.Now:yyyyMMdd-HHmmss}", AddExtension = true };
-            if (output.ShowDialog(form) != DialogResult.OK) return;
-            try
-            {
-                string text = output.FilterIndex == 2
-                    ? "PID,Base,SizeBytes,State,Protection,Type,WritableExecutable,CPUPercent,KernelCpuPercent,UserCpuPercent,Threads,Handles\r\n" +
-                        string.Join("\r\n", result.Regions.Select(r => string.Join(",", new string?[] {
-                            verified.Pid.ToString(), $"0x{r.Base:X16}", r.Size.ToString(), $"0x{r.State:X}", $"0x{r.Protection:X}",
-                            $"0x{r.Type:X}", r.WritableExecutable.ToString(), ram?.Cpu?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            ram?.KernelCpu?.ToString(System.Globalization.CultureInfo.InvariantCulture), ram?.UserCpu?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            ram?.Threads.ToString(), ram?.Handles.ToString() }.Select(BehaviorRules.CsvCell))))
-                    : "# Memory and CPU snapshot\n\n" + string.Join("\n", report.Text.Split(new[] { "\r\n" }, StringSplitOptions.None).Select(line => "    " + line));
-                await File.WriteAllTextAsync(output.FileName, text);
-            }
-            catch (Exception ex) { MessageBox.Show(form, ex.Message); }
-        };
-        layout.Controls.Add(export);
-        form.Controls.Add(layout);
+        form.Controls.Add(report);
         form.ShowDialog(this);
     }
     private async Task Export(bool markdown)
     {
-        var data = displayed.ToArray();
-        using var dialog = new SaveFileDialog { Filter = markdown ? "Markdown (*.md)|*.md" : "CSV (*.csv)|*.csv",
-            FileName = $"activity-{DateTime.Now:yyyyMMdd-HHmmss}", AddExtension = true };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        try { await File.WriteAllTextAsync(dialog.FileName, markdown ? BehaviorRules.Markdown(data) : BehaviorRules.Csv(data)); }
+        try { await ActivityTools.Export(this, displayed, markdown); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message); }
     }
     private void Settings()
     {
         using var form = new Form { Text = "Monitoring settings", Size = new(620, 710), StartPosition = FormStartPosition.CenterParent,
             BackColor = Background, ForeColor = Ink, Font = Face(10), Padding = new(12) };
-        var opts = monitor.Options;
-        var layout = Theme.Layout([-1], 30, -1, 38, 38, 34, 65, 34, 70, 48);
+        var layout = Theme.Layout([-1], -1, 48);
         form.Controls.Add(layout);
-        layout.Controls.Add(Theme.Label("Categories (capture filter applied at runtime)", 11, true));
-        var categories = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BackColor = Theme.Panel, ForeColor = Ink };
-        OperationCategory[] values = [OperationCategory.ProcessThread, OperationCategory.Memory, OperationCategory.CrossProcess,
-            OperationCategory.CpuSystem, OperationCategory.Network, OperationCategory.File, OperationCategory.Registry,
-            OperationCategory.Module, OperationCategory.Privilege, OperationCategory.Service, OperationCategory.Crypto, OperationCategory.Device];
-        string[] labels = ["Process and thread operations", "Memory allocation and protection", "Cross-process memory access",
-            "CPU and system information", "Network and socket operations", "File system operations", "Registry operations",
-            "DLL and module loading", "Security tokens and privileges", "Windows services", "Cryptographic operations", "Device and driver operations"];
-        for (int i = 0; i < values.Length; ++i) categories.Items.Add(labels[i], opts.Enabled(values[i]));
-        layout.Controls.Add(categories);
-        var persist = new CheckBox { Text = "Persist metadata locally (4 × 16 MiB rotating files)", Checked = opts.Persist, Dock = DockStyle.Fill };
-        var auto = new CheckBox { Text = "Automatic Defender scan for verified high-risk executable", Checked = opts.AutomaticProtection, Dock = DockStyle.Fill };
-        layout.Controls.Add(persist); layout.Controls.Add(auto);
-        layout.Controls.Add(Theme.Label("Restricted destination IPs (comma or line separated; alerts, not firewall blocks)", 9));
-        var ips = new TextBox { Dock = DockStyle.Fill, Multiline = true, Text = opts.RestrictedIps, BackColor = Theme.Panel, ForeColor = Ink };
-        layout.Controls.Add(ips);
-        layout.Controls.Add(Theme.Label("Restricted resource paths (as reported by provider; one per line)", 9));
-        var resources = new TextBox { Dock = DockStyle.Fill, Multiline = true, Text = opts.RestrictedResources, BackColor = Theme.Panel, ForeColor = Ink };
-        layout.Controls.Add(resources);
+        var editor = new MonitoringOptions(monitor.Options);
+        layout.Controls.Add(editor);
         var save = Button("Apply"); save.DialogResult = DialogResult.OK; layout.Controls.Add(save); form.AcceptButton = save;
         if (form.ShowDialog(this) != DialogResult.OK) return;
-        var selected = OperationCategory.None;
-        for (int i = 0; i < values.Length; i++) if (categories.GetItemChecked(i)) selected |= values[i];
-        saveOptions(new(selected, persist.Checked, auto.Checked, ips.Text, resources.Text));
+        saveOptions(editor.Read());
         Present();
     }
 }

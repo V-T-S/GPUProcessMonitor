@@ -73,7 +73,7 @@ public class ModernWindowTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(45));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE") == null ? 45 : 90));
     }
 
     private static DataGridView Grid(Control form) => Tree(form).OfType<DataGridView>().First(g => g.GetType().Name == "ProcessTable");
@@ -139,28 +139,212 @@ public class ModernWindowTests
         });
     }
 
+    // Not started: no Windows subscriptions, no Defender scans and nothing written to disk.
+    private static BehaviorMonitor Record(Dashboard form, params OperationEvent[] events)
+    {
+        var monitor = new BehaviorMonitor(new BehaviorOptions(AutomaticProtection: false), persistent: false);
+        typeof(Dashboard).GetField("behavior", Hidden)!.SetValue(form, monitor);
+        foreach (var e in events) typeof(BehaviorMonitor).GetMethod("Publish", Hidden)!.Invoke(monitor, [e]);
+        return monitor;
+    }
+    private static Control Screen(Control form) => Tree(form).Single(c => c.Visible && Screens.Contains(c.AccessibleName));
+    private static readonly string[] Screens = ["Monitor", "Activity & evidence", "Connections", "Compare", "Scan & update", "Rules", "Settings"];
+    private static DataGridView Named(Control form, string name) => Tree(form).OfType<DataGridView>().Single(g => g.AccessibleName == name);
+    private static string[] Column(DataGridView grid, int column) => [.. grid.Rows.Cast<DataGridViewRow>().Select(r => r.Cells[column].Value?.ToString() ?? "")];
+    private static OperationEvent Seen(int pid, long created, string name, int age, string operation, string evidence, string? reason = null, string? path = null) =>
+        new(Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(-age), pid, created, name, OperationCategory.Network, "Test provider", operation, evidence,
+            Severity: reason == null ? "Info" : "High", Reason: reason, Path: path);
+
     [Fact]
     public async Task DoubleClickOpensActivityOrConnections() => await Run(() => Window(Usual), async form =>
     {
-        // Not started: no recording, only the real activity window.
-        typeof(Dashboard).GetField("behavior", Hidden)!.SetValue(form, new BehaviorMonitor(new BehaviorOptions()));
+        Record(form, Seen(500, 42, "editor.exe", 5, "Connect", "Remote=192.0.2.1"), Seen(700, 44, "xmrig.exe", 4, "Connect", "Remote=192.0.2.2"));
         var grid = Grid(form);
         Select(grid, "editor.exe");
         DoubleClick(grid, 0);
-        var activity = Assert.Single(form.OwnedForms);
-        Assert.Equal("Process activity & evidence", activity.Text);
-        var key = (ProcessKey?)activity.GetType().GetField("process", Hidden)!.GetValue(activity);
-        Assert.Equal(new ProcessKey(500, 42), key);
-        activity.Close();
+        Assert.Equal("Activity & evidence", Screen(form).AccessibleName);
+        Assert.Equal(["500"], Column(Named(form, "Events"), 2));
+        Assert.True(Tree(form).Single(c => c.AccessibleName == "Process summary").Visible);
+        Press(form, "Its connections").PerformClick();
+        Assert.Equal("Connections", Screen(form).AccessibleName);
+        Assert.Equal(["500"], Column(Named(form, "Connections list"), 1));
+        Press(form, "Its activity").PerformClick();
+        Assert.Equal(["500"], Column(Named(form, "Events"), 2));
+        Press(form, "Show all processes").PerformClick();
+        Assert.Equal(["700", "500"], Column(Named(form, "Events"), 2));
+        Press(form, "Monitor").PerformClick();
         foreach (int column in new[] { 7, 8 })
         {
             Select(grid, "xmrig.exe");
             DoubleClick(grid, column);
-            var connections = Assert.Single(form.OwnedForms);
-            Assert.StartsWith("Connections", connections.Text);
-            Assert.Equal("pid:700", Tree(connections).OfType<TextBox>().Single().Text);
-            connections.Close();
+            Assert.Equal("Connections", Screen(form).AccessibleName);
+            Assert.Contains(Tree(form), c => c.Visible && c.Text == "Showing only xmrig.exe (PID 700)");
+            Assert.Equal(["700"], Column(Named(form, "Connections list"), 1));
+            Press(form, "Back to Monitor").PerformClick();
         }
+        Assert.Empty(form.OwnedForms);
+        await Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task RepeatsAreGroupedAndAlertsCanBeReviewedOrIgnored()
+    {
+        string program = Path.Combine(Path.GetTempPath(), "gpu-monitor-test-" + Guid.NewGuid().ToString("N") + ".exe");
+        File.WriteAllText(program, "first version");
+        try
+        {
+            const string reason = "Restricted destination used";
+            OperationEvent Alert(int age) => Seen(700, 44, "xmrig.exe", age, "Restricted destination", "Remote=192.0.2.9", reason, program);
+            await Run(() => Window(Usual), async form =>
+            {
+                var monitor = Record(form, Alert(30), Alert(20), Alert(10), Seen(700, 44, "xmrig.exe", 5, "Connect", "Remote=192.0.2.2"));
+                void Publish(OperationEvent e) => typeof(BehaviorMonitor).GetMethod("Publish", Hidden)!.Invoke(monitor, [e]);
+                bool Suggested() => Tree(form).Any(c => c.Text == reason + ". A lead, not proof.");
+                await Until(Suggested, "suggestion for the alert");
+                Press(form, "Activity & evidence").PerformClick();
+                var events = Named(form, "Events");
+                Assert.Equal(["", "▸ ×3"], Column(events, 4));
+                Assert.Equal("Restricted destination · 192.0.2.9", events[3, 1].Value);
+                // The alert waiting for a review is shown first.
+                Assert.Equal(1, events.CurrentCell!.RowIndex);
+                Assert.Contains("192.0.2.9", Tree(form).Single(c => c.AccessibleName == "Evidence details").Text);
+                typeof(DataGridView).GetMethod("OnCellClick", Hidden)!.Invoke(events, [new DataGridViewCellEventArgs(4, 1)]);
+                Assert.Equal(["", "▾ ×3", "", "", ""], Column(events, 4));
+                var repeats = Tree(form).OfType<CheckBox>().Single(c => c.Text == "Group repeats");
+                repeats.Checked = false;
+                Assert.Equal(4, events.RowCount);
+                repeats.Checked = true;
+
+                Press(form, "Mark reviewed").PerformClick();
+                Assert.Equal("Reviewed", events[6, 1].Value);
+                await Until(() => !Suggested(), "suggestion gone after review");
+                Press(form, "Undo").PerformClick();
+                Assert.Equal("To review", events[6, 1].Value);
+                Press(form, "Mark reviewed").PerformClick();
+                Publish(Alert(0));
+                await Until(() => Suggested(), "a new alert after the review");
+
+                await Until(() => events[6, 0].Value?.ToString() == "To review", "new alert in the list");
+                Press(form, "Ignore from now on").PerformClick();
+                await Until(() => events[6, 0].Value?.ToString() == "Ignored", "ignored");
+                await Until(() => !Suggested(), "suggestion gone after ignoring");
+                int before = monitor.SnapshotEvents().Length;
+                Publish(Alert(0));
+                Assert.Equal(before + 1, monitor.SnapshotEvents().Length);
+                await Task.Delay(1200);
+                Assert.False(Suggested());
+                Press(form, "Ignored alerts (1)").PerformClick();
+                Assert.Contains(Tree(form), c => c.Visible && c.Text == "Alert me again");
+                File.WriteAllText(program, "another version of the file");
+                await Until(() => Suggested(), "alerts return when the program file changes");
+                await Until(() => Tree(form).Any(c => c.Text.StartsWith("Ended because the program file changed")), "note about the ended ignore");
+                Assert.Empty(form.OwnedForms);
+            });
+        }
+        finally { File.Delete(program); }
+    }
+
+    [Fact]
+    public async Task ActivityFiltersKeepTheChosenEvent() => await Run(() => Window(Usual), async form =>
+    {
+        var monitor = Record(form, Seen(500, 42, "editor.exe", 9, "Connect", "Remote=192.0.2.1"), Seen(500, 41, "editor.exe", 8, "Accept", "Remote=192.0.2.3"),
+            Seen(700, 44, "xmrig.exe", 7, "Lookup", "QueryName=example.test", "Check this"));
+        Press(form, "Activity & evidence").PerformClick();
+        var events = Named(form, "Events");
+        var search = (TextBox)Tree(form).Single(c => c.AccessibleName == "Search events");
+        search.Text = "example.test";
+        Assert.Equal(["xmrig.exe"], Column(events, 1));
+        search.Text = "500";
+        Assert.Equal(2, events.RowCount);
+        search.Text = "";
+        events.CurrentCell = events[0, 2];
+        Press(form, "Only this process").PerformClick();
+        // Another process that had the same number earlier is not mixed in.
+        Assert.Equal(["Connect · 192.0.2.1"], Column(events, 3));
+        Press(form, "Show all processes").PerformClick();
+        events.CurrentCell = events[0, 2];
+        typeof(BehaviorMonitor).GetMethod("Publish", Hidden)!.Invoke(monitor, [Seen(600, 43, "plain.exe", 0, "Connect", "Remote=192.0.2.8")]);
+        await Until(() => events.RowCount == 4, "new event");
+        Assert.Equal("Connect · 192.0.2.1", events.CurrentRow!.Cells[3].Value);
+        var category = (ComboBox)Tree(form).Single(c => c.AccessibleName == "Category");
+        category.SelectedItem = "Registry operations";
+        Assert.Equal(0, events.RowCount);
+        Assert.Contains(Tree(form), c => c.Visible && c.Text.StartsWith("No matching events"));
+    });
+
+    [Fact]
+    public async Task OldWindowToolsOpenInsideTheWindow() => await Run(() => Window(Usual), async form =>
+    {
+        using var self = Process.GetCurrentProcess();
+        var monitor = Record(form, Seen(self.Id, self.StartTime.ToFileTime(), "self.exe", 3, "Connect", "Remote=192.0.2.1"));
+        async Task Opens(string screen, string button, string page, string text)
+        {
+            Press(form, screen).PerformClick();
+            Press(form, button).PerformClick();
+            await Until(() => Tree(form).Any(c => c.Visible && c.AccessibleName == page), page);
+            var content = Tree(form).Single(c => c.AccessibleName == page);
+            Assert.Contains(Tree(content), c => c.Visible && c.Text.Contains(text));
+            Assert.DoesNotContain(Tree(form), c => c.Visible && Screens.Contains(c.AccessibleName));
+            Assert.Empty(form.OwnedForms);
+            Press(form, "Back to " + screen).PerformClick();
+            Assert.Equal(screen, Screen(form).AccessibleName);
+        }
+        await Opens("Activity & evidence", "Coverage / losses", "Telemetry coverage", "Kernel ETW");
+        await Opens("Activity & evidence", "Monitoring settings", "Monitoring settings", "Automatic Defender scan");
+        await Opens("Rules", "Usage alert limits…", "Usage alert limits", "GPU use (%)");
+        Select(Grid(form), "editor.exe");
+        await Opens("Monitor", "All details", "Process details", "editor.exe");
+        await Opens("Settings", "Counter diagnostics", "Counter diagnostics", "Test GPU");
+        // Settings changed on the page reach the running monitor.
+        Press(form, "Activity & evidence").PerformClick();
+        Press(form, "Monitoring settings").PerformClick();
+        Tree(form).Single(c => c.AccessibleName == "Restricted destination IPs").Text = "192.0.2.77";
+        Press(form, "Apply").PerformClick();
+        Assert.Equal("192.0.2.77", monitor.Options.RestrictedIps);
+        Assert.Equal(OperationCategory.All, monitor.Options.Categories);
+        // The menu closes a page as well.
+        Press(form, "Coverage / losses").PerformClick();
+        Press(form, "Connections").PerformClick();
+        Assert.Equal("Connections", Screen(form).AccessibleName);
+    });
+
+    [Fact]
+    public async Task ConnectionsKeepTheChoiceAndOfferPingInTheWindow()
+    {
+        var local = Row(500, 42, "editor.exe", Notepad, 30, 2048);
+        local = local with { Peers = [local.Peers[0] with { Ip = "127.0.0.1" }, local.Peers[0] with { Ip = "127.0.0.2", Port = 80 }] };
+        await Run(() => Window(() => Frame(local, Row(700, 44, "xmrig.exe", null, 5, 4096))), async form =>
+        {
+            Press(form, "Connections").PerformClick();
+            var list = Named(form, "Connections list");
+            Assert.Equal(12, list.Columns.Count);
+            Assert.Equal(3, list.RowCount);
+            list.CurrentCell = list.Rows.Cast<DataGridViewRow>().Single(r => Equals(r.Cells[3].Value, "127.0.0.2")).Cells[0];
+            await Task.Delay(2300);
+            Assert.Equal("127.0.0.2", list.CurrentRow!.Cells[3].Value);
+            Press(form, "Ping").PerformClick();
+            Assert.Contains(Tree(form), c => c.Visible && c.Text == "127.0.0.2");
+            await Until(() => Tree(form).OfType<DataGridView>().Any(g => g.Visible && g.ColumnCount == 4 && g.RowCount > 0), "ping reply");
+            Press(form, "Back to Connections").PerformClick();
+            Assert.Empty(form.OwnedForms);
+            Assert.False(Press(form, "Block this IP…").Enabled);
+        });
+    }
+
+    [Fact]
+    public async Task CompareIsAScreenWithDetailsInTheWindow() => await Run(() => Window(Usual), async form =>
+    {
+        Press(form, "Compare").PerformClick();
+        var tables = Tree(form).OfType<DataGridView>().Where(g => g.GetType().Name == "Ranking" && g.Visible).ToArray();
+        Assert.Equal(4, tables.Length);
+        await Until(() => tables.All(t => t.RowCount > 0) || tables.Count(t => t.RowCount > 0) >= 3, "compare rows");
+        var choices = Tree(form).OfType<ComboBox>().Where(c => c.Visible).ToArray();
+        choices.Single(c => c.AccessibleName == "Panels").SelectedIndex = 3;
+        Assert.Equal(8, Tree(form).OfType<DataGridView>().Count(g => g.GetType().Name == "Ranking" && g.Visible));
+        Press(form, "One table").PerformClick();
+        var one = Tree(form).OfType<DataGridView>().Single(g => g.GetType().Name == "Ranking" && g.Visible);
+        Assert.Equal(3, one.RowCount);
+        Assert.Empty(form.OwnedForms);
         await Task.CompletedTask;
     });
 
@@ -170,7 +354,7 @@ public class ModernWindowTests
         await Until(() => Tree(form).Any(c => c.Text == "Suggested actions (1)"), "suggestion");
         Assert.Contains(Tree(form), c => c.Text.Contains("Miner-like executable name"));
         Select(Grid(form), "editor.exe");
-        var planned = Tree(form).OfType<Button>().Where(b => b.Text is "Block network…" or "Alert only").ToArray();
+        var planned = Tree(form).OfType<Button>().Where(b => b.Visible && b.Text is "Block network…" or "Alert only" && b.Visible).ToArray();
         Assert.Equal(3, planned.Length);
         Assert.All(planned, b => Assert.False(b.Enabled));
         Assert.True(Press(form, "Copy path").Enabled);
@@ -272,6 +456,9 @@ public class ModernWindowTests
         static double Contrast(Color a, Color b) => (Math.Max(Light(a), Light(b)) + .05) / (Math.Min(Light(a), Light(b)) + .05);
         var select = Tree(form).OfType<ComboBox>().Concat([(ComboBox)typeof(Dashboard).GetField("palette", Hidden)!.GetValue(form)!]).Last();
         string? folder = Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE");
+        Record(form, [.. Enumerable.Range(0, 40).Select(i => Seen(700, 44, "xmrig.exe", 60 + i, i % 3 == 0 ? "Restricted destination" : "Connect " + i % 7,
+            $"Protocol=TCP; Remote=192.0.2.{i % 3}; Port=443", i % 3 == 0 ? "Observed endpoint matches restricted-IP policy. This is not proof of malicious transfer." : null, Notepad))]);
+        typeof(Dashboard).GetMethod("OpenBehavior", Hidden)!.Invoke(form, [new ProcessKey(700, 44)]);
         string[] themes = ["Midnight", "Cyberpunk", "Matrix", "Cyber Atlas"];
         try
         {
@@ -286,7 +473,7 @@ public class ModernWindowTests
                 foreach (var size in new[] { form.MinimumSize, new Size(1340, 930), new Size(1900, 1040) })
                 {
                     form.Size = size;
-                    foreach (string screen in new[] { "Monitor", "Rules", "Settings" })
+                    foreach (string screen in new[] { "Monitor", "Activity & evidence", "Connections", "Compare", "Rules", "Settings" })
                     {
                         Press(form, screen).PerformClick();
                         await Task.Delay(60);
@@ -296,12 +483,19 @@ public class ModernWindowTests
                             // Wrapped buttons can scroll, but nothing may start outside its container.
                             Assert.True(button.Left >= 0 && button.Right <= button.Parent!.ClientSize.Width + 1, $"{screen} {size}: {button.Text} is outside");
                         }
+                        if (screen is "Activity & evidence" or "Connections")
+                        {
+                            var list = Named(form, screen == "Connections" ? "Connections list" : "Events");
+                            Assert.True(list.Height >= 150, $"{screen} {size}: list is {list.Height} high");
+                            Assert.Equal(Tone("Panel"), list.Rows[^1].Cells[0].InheritedStyle.BackColor);
+                        }
+                        if (screen == "Compare") Assert.All(Tree(form).OfType<DataGridView>().Where(g => g.Visible), g => Assert.True(g.Height >= 90, $"{size}: compare table is {g.Height} high"));
                         if (screen == "Monitor")
                         {
                             var grid = Grid(form);
                             Assert.True(grid.Height >= 170, $"{size}: list is {grid.Height} high");
-                            Assert.Equal(grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible), grid.DisplayRectangle.Width);
-                            if (size.Width >= 1340) Assert.True(grid.Columns[0].Width >= 230, $"{size}: names get {grid.Columns[0].Width}");
+                            Assert.True(grid.Columns.GetColumnsWidth(DataGridViewElementStates.Visible) == grid.DisplayRectangle.Width, $"{themes[style]} {size}: grid {grid.Width}, shown {grid.DisplayRectangle}, columns " + string.Join(",", grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).Select(c => $"{c.Width}/{c.MinimumWidth}")));
+                            if (size.Width >= 1340) Assert.True(grid.Columns[0].Width >= 230, $"{style} {size}: names get {grid.Columns[0].Width}, shares " + string.Join(",", grid.Columns.Cast<DataGridViewColumn>().Select(c => c.FillWeight)));
                             Assert.Equal(Tone("Panel"), grid.Rows[1].Cells[0].InheritedStyle.BackColor);
                             Assert.Equal(Tone("Selected"), grid.Rows[0].Cells[0].InheritedStyle.SelectionBackColor);
                             Assert.False(((ScrollableControl)Press(form, "All details").Parent!).HorizontalScroll.Visible);

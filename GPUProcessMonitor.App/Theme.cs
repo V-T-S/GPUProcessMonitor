@@ -20,7 +20,7 @@ internal static partial class Theme
     public static Label Label(string text, float points = 10, bool bold = false) => new()
     {
         Text = text, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
-        Font = Face(points, bold), Margin = Padding.Empty, ForeColor = Ink
+        Font = Face(points, bold), Margin = Padding.Empty, ForeColor = Ink, UseMnemonic = false
     };
     public static Button Button(string name)
     {

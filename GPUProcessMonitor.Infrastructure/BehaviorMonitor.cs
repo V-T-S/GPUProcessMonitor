@@ -164,13 +164,15 @@ public sealed class BehaviorMonitor : IDisposable
     private void Publish(OperationEvent e)
     {
         if (Volatile.Read(ref disposed) != 0) return;
+        // The program file makes it possible to end an ignore when that file changes.
+        if (e.Alert && e.Path == null && e.Key.Verified && identities.TryGetValue(e.Pid, out var program) && program.Key == e.Key)
+            e = e with { Path = BehaviorRules.ProgramPath(program.Path) };
         lock (gate)
         {
             events.Enqueue(e);
             if (events.Count > Capacity) events.Dequeue();
-            if (e.Alert) { alerts.Enqueue(e); if (alerts.Count > 1000) alerts.Dequeue(); }
+            if (e.Alert) { alerts.Enqueue(e); if (alerts.Count > 1000) alerts.Dequeue(); Interlocked.Increment(ref alertCount); }
         }
-        if (e.Alert) Interlocked.Increment(ref alertCount);
         if (allowJournal && options.Persist && !journal.Writer.TryWrite(e)) Interlocked.Increment(ref dropped);
     }
     public void RecordResponse(OperationEvent original, string result) =>
@@ -179,6 +181,12 @@ public sealed class BehaviorMonitor : IDisposable
             $"Related event={original.Id}; {BehaviorRules.Metadata(result)}"));
 
     public OperationEvent[] SnapshotEvents() { lock (gate) return alerts.Concat(events).DistinctBy(e => e.Id).OrderByDescending(e => e.Time).ToArray(); }
+
+    /// <summary>Alerts published after the given alert count, oldest first. At most the retained 1,000.</summary>
+    public OperationEvent[] AlertsAfter(long count)
+    {
+        lock (gate) return alerts.TakeLast((int)Math.Clamp(AlertCount - count, 0, alerts.Count)).ToArray();
+    }
 
     public void ObserveKernel(TraceEvent e)
     {
@@ -297,6 +305,7 @@ public sealed class BehaviorMonitor : IDisposable
             e = e with { Severity = "Review", Reason = "Sysmon reported a remote thread or process tampering indicator. Investigate the owner and intended operation." };
         if (key == "security" && eventId == 5157)
             e = e with { Severity = "Review", Reason = "Windows Filtering Platform reported a blocked connection; review the existing firewall policy." };
+        if (e.Alert) e = e with { Path = BehaviorRules.ProgramPath(image) };
         Publish(e);
     }
 

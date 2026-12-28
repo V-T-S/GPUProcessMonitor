@@ -14,7 +14,7 @@ public sealed partial class Dashboard
     private TableLayoutPanel? monitorPage;
     private Suggestion[]? suggestions;
     private Suggestion[] activityLeads = [];
-    private long countedLeads;
+    private (long Alerts, int Reviews) countedLeads;
     private IconBox? selectedIcon;
     private TableLayoutPanel? selectedHead;
     private readonly List<(Control Control, Func<GpuProcess, bool> Allowed)> selectedActions = [];
@@ -26,6 +26,7 @@ public sealed partial class Dashboard
     {
         var page = monitorPage = Theme.Layout([-1], 44, 66, 76, -1);
         page.Controls.Add(Label("Monitor", 17, true));
+        page.SizeChanged += (_, _) => SizeSuggestions();
         var cards = Theme.Layout([-1, -1, -1, -1], -1);
         foreach (var (card, title) in new[] { (gpu, "GPU"), (dedicated, "Dedicated"), (shared, "Shared"), (traffic, "Network") })
         {
@@ -173,10 +174,10 @@ public sealed partial class Dashboard
     private void UpdateSuggestions(Snapshot data)
     {
         // Only high-severity activity belongs here. Everything else stays on the activity screen.
-        if (behavior is { } monitor && monitor.AlertCount != countedLeads)
+        if (behavior is { } monitor && (monitor.AlertCount, reviews.Version) is var counted && counted != countedLeads)
         {
-            countedLeads = monitor.AlertCount;
-            activityLeads = monitor.SnapshotEvents().Where(e => e.Severity == "High" && e.Key.Verified)
+            countedLeads = counted;
+            activityLeads = monitor.SnapshotEvents().Where(e => e.Severity == "High" && e.Key.Verified && reviews.State(e) == AlertState.ToReview)
                 .DistinctBy(e => (e.Key, e.Reason))
                 .Select(e => new Suggestion("Activity", e.Pid, e.Process, null, e.Key, e.Reason ?? e.Operation)).ToArray();
         }
@@ -212,7 +213,15 @@ public sealed partial class Dashboard
         // Docked rows stack from the last one added.
         foreach (var item in items.Reverse()) suggestionRows.Controls.Add(SuggestionRow(item));
         suggestionRows.ResumeLayout(true);
-        monitorPage!.RowStyles[2].Height = Px(items.Length == 0 ? 76 : 52 + 38 * Math.Min(3, items.Length));
+        SizeSuggestions();
+    }
+
+    // Low windows show one suggestion at a time and scroll to the others.
+    private void SizeSuggestions()
+    {
+        int items = suggestions?.Length ?? 0, room = monitorPage!.Height * 96 / DeviceDpi;
+        float height = LogicalToDeviceUnits(items == 0 ? 76 : 52 + 38 * Math.Min(room < 600 ? 1 : room < 700 ? 2 : 3, items));
+        if (monitorPage.RowStyles[2].Height != height) monitorPage.RowStyles[2].Height = height;
     }
 
     private Control SuggestionRow(Suggestion item)

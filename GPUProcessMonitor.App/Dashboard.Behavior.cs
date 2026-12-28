@@ -23,6 +23,12 @@ public sealed partial class Dashboard
 
     private void OpenBehavior(ProcessKey? process = null)
     {
+        if (modern)
+        {
+            ShowScreen("Activity & evidence");
+            activityScreen!.FocusProcess(process);
+            return;
+        }
         if (behavior == null)
         {
             MessageBox.Show(this, "Behavior telemetry is available in the normal Windows dashboard.");
@@ -30,12 +36,7 @@ public sealed partial class Dashboard
         }
         if (behaviorWindow == null || behaviorWindow.IsDisposed)
         {
-            behaviorWindow = new BehaviorWindow(behavior, () => lastSample, settings =>
-            {
-                preferences = CurrentPreferences() with { Behavior = settings };
-                behavior.Configure(settings);
-                try { settingsFile?.Save(preferences); } catch (Exception ex) { ShowError(ex); }
-            });
+            behaviorWindow = new BehaviorWindow(behavior, () => lastSample, SaveMonitoring);
             behaviorWindow.Show(this);
         }
         behaviorWindow.FocusProcess(process);
@@ -47,15 +48,15 @@ public sealed partial class Dashboard
         if (behavior is not { } monitor || Environment.TickCount64 < nextBehaviorCheck) return;
         nextBehaviorCheck = Environment.TickCount64 + 2000;
         long alerts = monitor.AlertCount;
-        if (alerts != notifiedBehavior)
+        if (modern) AnnounceAlerts(monitor);
+        else if (alerts != notifiedBehavior)
         {
             if (tray.Visible && Environment.TickCount64 >= nextBalloon)
             {
                 notifiedBehavior = alerts;
                 nextBalloon = Environment.TickCount64 + 10000;
                 tray.ShowBalloonTip(5000, "Process behavior alert",
-                    modern ? "Review new process activity alerts in Activity & evidence." :
-                        "Review new process activity alerts in AV-Scan → Activity & evidence.", ToolTipIcon.Warning);
+                    "Review new process activity alerts in AV-Scan → Activity & evidence.", ToolTipIcon.Warning);
             }
         }
         if (alerts == 0 || !monitor.Options.AutomaticProtection || responseTask is { IsCompleted: false } ||

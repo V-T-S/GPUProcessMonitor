@@ -16,7 +16,7 @@ internal sealed partial class CompareWindow
         TableLayoutPanel[] panels, bool remember, bool embedded)
     {
         int[][] presets = [[0,1,2,3], [4,5,6,7], [4,3,5,2], [0,1,2,3,4,5,6,7]];
-        string path = Path.Combine(GPUProcessMonitor.Core.MonitorStorage.Root, embedded ? "full-layout.json" : "compare-layout.json");
+        string path = Path.Combine(GPUProcessMonitor.Core.MonitorStorage.Root, embedded && openDetails == null ? "full-layout.json" : "compare-layout.json");
         int preferred = 202;
         bool changing = false;
         int Px(int size) => LogicalToDeviceUnits(size);
@@ -88,7 +88,7 @@ internal sealed partial class CompareWindow
         menu.Items.Add("Select all", null, (_, _) => { SetPreset(3); Apply(presets[3]); });
         menu.Items.Add("Match tables to charts", null, (_, _) =>
             split.Configure(cards.Order, cards.Weights, cards.Fraction));
-        int defaultPreset = embedded ? 3 : 0;
+        int defaultPreset = embedded && openDetails == null ? 3 : 0;
         ResetPanels = () => { SetPreset(defaultPreset); Apply(presets[defaultPreset]); Mode(false); };
         menu.Items.Add("Reset layout", null, (_, _) => ResetPanels());
         menu.Items.Add("Done", null, (_, _) => menu.Close());

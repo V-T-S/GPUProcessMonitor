@@ -40,6 +40,8 @@ public sealed partial class Dashboard : Form
     public Dashboard(ICollector source, SettingsFile? settings = null, string? layoutFile = null, bool modern = false)
     {
         this.modern = modern;
+        ownData = settings != null && source is WindowsCollector;
+        if (modern && ownData) reviews = new(Path.Combine(MonitorStorage.Root, "alert-review.json"));
         sampler = new(source);
         settingsFile = settings;
         profilePath = layoutFile;
@@ -109,9 +111,14 @@ public sealed partial class Dashboard : Form
         }
     }
 
-    private void ShowDiagnostics() => MessageBox.Show(this, snapshot == null ? status.Text :
+    private void ShowDiagnostics()
+    {
+        string text = snapshot == null ? status.Text :
             snapshot.NetworkStatus + Environment.NewLine + string.Join(Environment.NewLine, snapshot.Diagnostics.Concat(snapshot.Adapters.Select(a =>
-                $"{a.Device.Name}   {a.Device.Id}   {a.Engines.Length} engines"))), "Counter diagnostics");
+                $"{a.Device.Name}   {a.Device.Id}   {a.Engines.Length} engines")));
+        if (modern) OpenPage("Counter diagnostics", ActivityScreen.TextPage(text));
+        else MessageBox.Show(this, text, "Counter diagnostics");
+    }
 
     private void BuildClassic()
     {
@@ -190,6 +197,7 @@ public sealed partial class Dashboard : Form
 
     private void ShowCompare()
     {
+        if (modern) { ShowScreen("Compare"); return; }
         if (compare is null || compare.IsDisposed)
         {
             compare = new CompareWindow(overview, ShowPeers, settingsFile != null, ShowMap, activity: OpenBehavior);
@@ -264,7 +272,7 @@ public sealed partial class Dashboard : Form
         }
         if (WindowState == FormWindowState.Minimized)
         {
-            if (compare is { IsDisposed: false }) compare.Present(data, data.Adapters.FirstOrDefault(a => a.Device.Id == board?.Device.Id));
+            if (!modern && compare is { IsDisposed: false }) compare.Present(data, data.Adapters.FirstOrDefault(a => a.Device.Id == board?.Device.Id));
             return;
         }
         snapshot = data;
@@ -313,7 +321,7 @@ public sealed partial class Dashboard : Form
     private void ShowBoard()
     {
         board = devices.SelectedIndex >= 0 ? snapshot?.Adapters[devices.SelectedIndex] : null;
-        if (snapshot != null && compare is { IsDisposed: false }) compare.Present(snapshot, board);
+        if (snapshot != null && compare is { IsDisposed: false } && (!modern || compare.Visible)) compare.Present(snapshot, board);
         if (inFull && snapshot != null) fullResources?.Present(snapshot, board);
         gpu.ShowValue(Rate(board?.Utilization), board?.Engines.Length > 0 ?
             $"Busiest engine   {board.Engines[0].Engine}" : "Waiting for engine data", board?.Utilization / 100);

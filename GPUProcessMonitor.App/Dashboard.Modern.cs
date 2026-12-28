@@ -57,16 +57,13 @@ public sealed partial class Dashboard
         main.Controls.Add(status);
 
         Control[] pages = [MonitorScreen(),
-            LaterScreen("Activity & evidence", "This screen joins the window in the next stage. Until then it opens in its own window.",
-                ("Open Activity & evidence", () => OpenBehavior(null))),
-            LaterScreen("Connections", "This screen joins the window in the next stage. Until then it opens in its own window.",
-                ("Open Connections", () => ShowPeers(""))),
-            LaterScreen("Compare", "This screen joins the window in the next stage. Until then it opens in its own window.",
-                ("Open Compare", ShowCompare)),
+            BuildActivity(),
+            ConnectionsScreen(),
+            compareScreen,
             LaterScreen("Scan & update", "The new layout comes in a later stage. The current scan and update tools open in their own window.",
                 ("Open scan and update tools", ShowSecurity)),
-            LaterScreen("Rules", "Firewall and alert rules come in later stages. These settings already work. Monitoring settings are inside the activity window.",
-                ("Usage alert limits…", UsageLimits), ("Open activity window", () => OpenBehavior(null))),
+            LaterScreen("Rules", "Firewall and alert rules come in later stages. These settings already work.",
+                ("Usage alert limits…", UsageLimits), ("Monitoring settings…", MonitoringSettings)),
             SettingsScreen()];
         for (int i = 0; i < pages.Length; i++)
         {
@@ -101,6 +98,7 @@ public sealed partial class Dashboard
 
     internal void ShowScreen(string name)
     {
+        ClosePage();
         if (CurrentScreen == name) return;
         CurrentScreen = name;
         host.SuspendLayout();
@@ -111,6 +109,7 @@ public sealed partial class Dashboard
         }
         host.ResumeLayout(true);
         if (name == "Monitor") PlotHistory();
+        if (name == "Compare") PrepareCompare();
     }
 
     private void ShowPaused()
@@ -149,8 +148,7 @@ public sealed partial class Dashboard
 
     private void UsageLimits()
     {
-        using var form = Dialog("Usage alert limits", 440, 210);
-        var layout = Theme.Layout([-1, 100], 40, 42, 42, -1, 40);
+        var layout = new Card([-1, 110], 40, 42, 42, 40, -1);
         var head = Label("Alert when usage passes a limit (0 is off)", 11, true);
         layout.Controls.Add(head);
         layout.SetColumnSpan(head, 2);
@@ -164,11 +162,14 @@ public sealed partial class Dashboard
         }
         var load = Field("GPU use (%)", preferences.GpuThreshold);
         var memory = Field("Dedicated memory used (%)", preferences.MemoryThreshold);
-        var save = new RoundButton("Save", look: ButtonLook.Primary) { Dock = DockStyle.Fill, DialogResult = DialogResult.OK };
-        layout.Controls.Add(save, 1, 4);
-        form.Controls.Add(layout);
-        form.AcceptButton = save;
-        if (form.ShowDialog(this) == DialogResult.OK)
+        layout.Controls.Add(new RoundButton("Save", () =>
+        {
             ApplyPreferences(CurrentPreferences() with { GpuThreshold = (int)load.Value, MemoryThreshold = (int)memory.Value });
+            ClosePage();
+        }, ButtonLook.Primary) { Dock = DockStyle.Fill }, 1, 3);
+        // A short form reads better when it does not stretch over the whole page.
+        var page = Theme.Layout([520, -1], 200, -1);
+        page.Controls.Add(layout);
+        OpenPage("Usage alert limits", page);
     }
 }

@@ -161,6 +161,11 @@ public sealed partial class Dashboard
 
     private void Inspect(GpuProcess p)
     {
+        if (modern)
+        {
+            ShowEntry(EntryFor(p.Info.Key) ?? new(p.Info.Key, p.Info.Name) { Gpu = p });
+            return;
+        }
         using var form = Dialog(p.Info.Name, 580, 480);
         var start = p.Info.Key.CreatedFileTime is long t ? DateTime.FromFileTime(t).ToString("F") : "Unavailable";
         var text = new TextBox { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,

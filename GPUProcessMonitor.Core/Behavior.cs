@@ -36,7 +36,8 @@ public sealed record BehaviorOptions(OperationCategory Categories = OperationCat
 
 public sealed record OperationEvent(Guid Id, DateTimeOffset Time, int Pid, long? CreatedFileTime,
     string Process, OperationCategory Category, string Source, string Operation, string Evidence,
-    string? RecordChannel = null, long? RecordId = null, string Severity = "Info", string? Reason = null)
+    string? RecordChannel = null, long? RecordId = null, string Severity = "Info", string? Reason = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Path = null)
 {
     public bool Alert => Severity != "Info";
     public ProcessKey Key => new(Pid, CreatedFileTime);
@@ -96,6 +97,10 @@ public static partial class BehaviorRules
                 e.Severity, e.Reason, e.Evidence, e.RecordChannel, e.RecordId?.ToString(CultureInfo.InvariantCulture) }.Select(CsvCell)));
         return b.ToString();
     }
+
+    /// <summary>A full local path that is safe to keep. Null if anything in it would have been redacted.</summary>
+    public static string? ProgramPath(string? path) =>
+        path != null && Path.IsPathFullyQualified(path) && Metadata(path) == path ? path : null;
 
     private static string MarkdownText(string? text) => (text ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;")
         .Replace("\\", "\\\\").Replace("\n", " ").Replace("\r", " ").Replace("|", "\\|").Replace("[", "\\[").Replace("]", "\\]").Replace("`", "\\`");
