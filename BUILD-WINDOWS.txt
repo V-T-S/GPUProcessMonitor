@@ -1,0 +1,5 @@
+Windows x64 with .NET 10 SDK and PowerShell. Run from the extracted folder with NuGet access:
+./scripts/build.ps1 -Publish -OutputName win-dist
+For MSI and pocket ZIP, use 64-bit Python 3.12 with msilib:
+python scripts/package-windows.py
+Outputs are under artifacts.

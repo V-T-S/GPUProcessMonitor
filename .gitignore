@@ -1,0 +1,21 @@
+# Build output and local caches
+bin/
+obj/
+artifacts/
+.cache/
+.dotnet/
+.vs/
+*.user
+TestResults/
+
+# Local tools and private files
+.claude/
+.env
+*.pfx
+*.snk
+*.pem
+*.key
+
+# Data the monitor records on this PC
+Data/
+pocket.mode

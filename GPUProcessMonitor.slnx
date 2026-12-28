@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="GPUProcessMonitor.Core/GPUProcessMonitor.Core.csproj" />
+  <Project Path="GPUProcessMonitor.Infrastructure/GPUProcessMonitor.Infrastructure.csproj" />
+  <Project Path="GPUProcessMonitor.Sensors/GPUProcessMonitor.Sensors.csproj" />
+  <Project Path="GPUProcessMonitor.App/GPUProcessMonitor.App.csproj" />
+  <Project Path="GPUProcessMonitor.Core.Tests/GPUProcessMonitor.Core.Tests.csproj" />
+  <Project Path="GPUProcessMonitor.IntegrationTests/GPUProcessMonitor.IntegrationTests.csproj" />
+</Solution>

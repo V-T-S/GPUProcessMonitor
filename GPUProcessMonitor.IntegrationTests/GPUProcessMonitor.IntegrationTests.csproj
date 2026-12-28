@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GPUProcessMonitor.Core/GPUProcessMonitor.Core.csproj" />
+    <ProjectReference Include="../GPUProcessMonitor.Infrastructure/GPUProcessMonitor.Infrastructure.csproj" />
+    <ProjectReference Include="../GPUProcessMonitor.Sensors/GPUProcessMonitor.Sensors.csproj" />
+    <ProjectReference Include="../GPUProcessMonitor.App/GPUProcessMonitor.App.csproj" />
+    <Using Include="Xunit" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
