@@ -197,5 +197,25 @@ public sealed class UpdateTests : IDisposable
     }
 
     [Fact]
+    public void InstalledCopyIsComplete()
+    {
+        string from = Path.Combine(folder, "from"), to = Path.Combine(folder, "to");
+        Directory.CreateDirectory(from);
+        using (var zip = new ZipArchive(new MemoryStream(Release.Build()))) zip.ExtractToDirectory(from);
+        void Add(string name) { Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(from, name))!); File.WriteAllText(Path.Combine(from, name), name); }
+        string[] ours = [@"amd64\KernelTraceControl.dll", @"amd64\msdia140.dll", @"de\coreclr.resources.dll"], foreign = ["other.dll", @"amd64\other.dll", @"de\other.resources.dll", @"de\coreclr.dll.exe", @"x86\KernelTraceControl.dll", @"Data\log.txt", "pocket.mode"];
+        foreach (string name in ours.Concat(foreign)) Add(name);
+        Installation.CopyProgram(from, to);
+        Assert.All(ours, name => Assert.True(File.Exists(Path.Combine(to, name)), name));
+        Assert.All(foreign, name => Assert.False(File.Exists(Path.Combine(to, name)), name));
+
+        // Compares a real build, when one is named.
+        if (Environment.GetEnvironmentVariable("GPU_TEST_BUILD") is not { Length: > 0 } build) return;
+        Installation.CopyProgram(build, to);
+        static string[] Files(string root) => [.. Directory.GetFiles(root, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(root, f)).Order()];
+        Assert.Equal(Files(build), Files(to));
+    }
+
+    [Fact]
     public void SwitchesDoNothingOutsideTheUpdateFolder() => Assert.Equal(2, UpdateInstall.ApplyReal(false));
 }
