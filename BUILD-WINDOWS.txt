@@ -1,5 +1,15 @@
-Windows x64 with .NET 10 SDK and PowerShell. Run from the extracted folder with NuGet access:
-./scripts/build.ps1 -Publish -OutputName win-dist
-For MSI and pocket ZIP, use 64-bit Python 3.12 with msilib:
-python scripts/package-windows.py
-Outputs are under artifacts.
+Windows x64 with the .NET 10 SDK and PowerShell. Run in the project folder, with access to NuGet.org:
+
+  .\scripts\build.ps1 -Publish
+
+This builds, runs the tests and creates artifacts\win-x64 and artifacts\GPUProcessMonitor-win-x64.zip.
+Use -OutputName with a new name for each version: an existing output folder is not emptied first.
+
+To publish a version (maintainer only):
+  1. Set <Version> in Directory.Build.props and build as above.
+  2. dotnet run --project GPUProcessMonitor.ReleaseTool -- sign
+  3. Upload the ZIP, update.json and update.json.sig to a GitHub release named v plus the version, such as v1.0.0.
+Do not change the ZIP after signing.
+
+scripts\package-windows.py makes an MSI and a pocket ZIP. It is from before version 1.0.0, installs in the
+user folder and is not used for releases.

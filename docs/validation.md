@@ -1,4 +1,30 @@
-# Validation log
+# Tests and known gaps
+
+This file starts with version 1.0.0. The older measurements below describe earlier versions.
+
+## Version 1.0.0
+
+Tested on one PC: Windows 11 Pro (build 26200) x64, one graphics card in use, 100% display scaling, .NET SDK 10.0.405.
+
+@@RESULT@@
+
+Tried for real, besides the automatic tests:
+
+- The app showed the same number and IDs of firewall rules as Windows (2,117), and reading them changed nothing.
+- With a harmless test program: allow, block, a 10-minute block that ended on time with the app closed, unblock, backup and restore. The original rules were unchanged afterwards.
+- New programs: a signed and an unsigned program with standard access (a notification each, no rule) and as administrator with learning mode (the signed one was allowed, the unsigned one gave a notification).
+- Updates: the helper refused a changed package, a changed version number, another key and a missing signature. A signed test version was installed, and going back to the previous version worked.
+- Network speeds with administrator access, live route tracing, the globe, full screen, and alerts for an address and a program start.
+
+### Not tested
+
+- Windows 10, a PC with several active graphics cards, a Windows version in another language, and display scaling above 100% on a real screen. Scaling was only simulated.
+- Downloading an update from GitHub, Fully automatic updates, updating without the helper, and an update that is interrupted. The last one was only simulated.
+- On the real firewall: blocking an address, editing a rule, importing a rules file, changing a rule of another program, and a timed block that ends after the PC was off.
+- Allow and Block from a notification, removing the helper, the helper after a restart of the PC, two signed-in users, notifications during a full-screen game, and uninstalling.
+- File, registry and module events in daily use with administrator access.
+
+# Earlier versions
 
 ## Stage 1 · Windows collector
 

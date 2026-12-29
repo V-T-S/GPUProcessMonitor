@@ -18,6 +18,7 @@ result=rpc('tools/call',dict(name='gpu_report',arguments={}),3)
 assert not result.get('isError'),result
 data=json.loads(result['content'][0]['text'])
 print('MCP adapters',len(data['adapters']),'findings',len(data['findings']))
-assert 'path' not in data['adapters'][0]['processes'][0]
+rows=[r for a in data['adapters'] for r in a['processes']]
+assert rows and all('path' not in r for r in rows)
 p.stdin.close()
 print(p.wait(timeout=8))
