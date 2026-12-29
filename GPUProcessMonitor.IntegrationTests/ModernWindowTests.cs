@@ -694,9 +694,153 @@ public class ModernWindowTests
     {
         Press(form, "Rules").PerformClick();
         Press(form, "New programs").PerformClick();
-        Assert.Equal("Do not notify me", Tree(form).OfType<RadioButton>().Single(r => r.Checked).AccessibleName);
+        Assert.Equal("Do not notify me", Tree(form).OfType<RadioButton>().Single(r => r.Checked && r.Visible).AccessibleName);
         Assert.Null(typeof(Dashboard).GetField("blockedSource", Hidden)!.GetValue(form));
         return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task ScanShowsWhereAFlagComesFromAndSendsNothingUnasked() => await Run(() => Window(Usual), async form =>
+    {
+        List<string> opened = [];
+        void Set(string name, object value) => typeof(Dashboard).GetField(name, Hidden)!.SetValue(form, value);
+        Set("openLink", (Action<string>)opened.Add);
+        var scan = typeof(Dashboard).Assembly.GetType("GPUProcessMonitor.App.LightScan")!;
+        var flag = scan.GetNestedType("Flagged", Hidden)!;
+        var result = scan.GetNestedType("Result", Hidden)!;
+        object[] flags = [Activator.CreateInstance(flag, "tool.exe", 5, Notepad, "Unidentified - signature status NotSigned")!, Activator.CreateInstance(flag, "ethminer.exe", 6, null, "Suspicious - miner-like executable name")!];
+        var list = Array.CreateInstance(flag, 2);
+        flags.CopyTo(list, 0);
+        var done = Activator.CreateInstance(result, DateTime.Now, 9, list)!;
+        Set("scanPrograms", System.Linq.Expressions.Expression.Lambda(System.Linq.Expressions.Expression.Constant(typeof(Task).GetMethod("FromResult")!.MakeGenericMethod(result).Invoke(null, [done]))).Compile());
+        Press(form, "Scan & update").PerformClick();
+        Press(form, "Light scan").PerformClick();
+        var grid = Named(form, "Scan results");
+        DataGridViewRow? Line(string name) => grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => name.Equals(r.Cells[0].Value));
+        await Until(() => Line("tool.exe") != null, "results");
+        // The live checks already know the miner that runs.
+        Assert.Equal("Suspicious", Line("xmrig.exe")!.Cells[1].Value);
+        Assert.Equal(("Not signed", "Windows signature check"), ((string)Line("tool.exe")!.Cells[2].Value!, (string)Line("tool.exe")!.Cells[3].Value!));
+        Assert.Equal("", Line("ethminer.exe")!.Cells[5].Value);
+        Assert.Empty(opened);
+        void Click(string row, int column) => typeof(DataGridView).GetMethod("OnCellClick", Hidden)!.Invoke(grid, [new DataGridViewCellEventArgs(column, Line(row)!.Index)]);
+        Click("ethminer.exe", 4);
+        Click("ethminer.exe", 5);
+        Click("tool.exe", 5);
+        await Until(() => opened.Count == 2, "links");
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Notepad))).ToLowerInvariant();
+        Assert.Equal(["https://attack.mitre.org/techniques/T1496/", "https://www.virustotal.com/gui/file/" + hash], opened);
+    });
+
+    private static UpdateFeed Release(Release release) => new(release, release.Key);
+
+    private static void Updates(Dashboard form, Release release, string folder, List<(string, bool)> installed, uint? helper = 1)
+    {
+        void Set(string name, object value) => typeof(Dashboard).GetField(name, Hidden)!.SetValue(form, value);
+        Set("feed", Release(release));
+        Set("updateKey", release.Key);
+        Set("updateFolder", folder);
+        Set("installedCopy", (Func<bool>)(() => true));
+        Set("helperProcess", (Func<uint?>)(() => helper));
+        Set("afterUpdate", (Action)(() => { }));
+        Set("installUpdate", (Func<string, bool, Task<AdminResult>>)((from, quiet) => { installed.Add((from, quiet)); return Task.FromResult(new AdminResult(false, "Refused in a test.")); }));
+        typeof(Dashboard).GetMethod("SyncSettings", Hidden)!.Invoke(form, null);
+    }
+
+    private static Task Call(Dashboard form, string name, params object?[] values) => (Task)typeof(Dashboard).GetMethod(name, Hidden)!.Invoke(form, values)!;
+    private static string Status(Dashboard form) => Tree(form).Single(c => c.AccessibleName == "Update status").Text;
+
+    [Fact]
+    public async Task UpdateIsDownloadedVerifiedAndWaitsForTheUser() => await Run(() => Window(Usual), async form =>
+    {
+        string folder = Directory.CreateTempSubdirectory("gpm-").FullName;
+        try
+        {
+            using var release = new Release("1.0.7");
+            List<(string, bool)> installed = [];
+            Updates(form, release, folder, installed);
+            Press(form, "Settings").PerformClick();
+            Press(form, "Check now").PerformClick();
+            await Until(() => Status(form).Contains("1.0.7 is ready to install"), "download");
+            Assert.True(Press(form, "Update ready").Visible);
+            Assert.Equal(release.Package, File.ReadAllBytes(Path.Combine(folder, UpdateManifest.Package)));
+            // A tick installs nothing, because the user is asked first.
+            typeof(Dashboard).GetField("idle", Hidden)!.SetValue(form, (Func<TimeSpan>)(() => TimeSpan.FromHours(1)));
+            await Call(form, "UpdateTick");
+            Assert.Empty(installed);
+            if (Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE") is { } shots)
+            {
+                using var image = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(image, new(Point.Empty, image.Size));
+                image.Save(Path.Combine(shots, "update-ready.png"));
+            }
+            Press(form, "Restart and update").PerformClick();
+            await Until(() => Status(form).Contains("The update was not installed"), "answer");
+            Assert.Equal((folder, true), Assert.Single(installed));
+        }
+        finally { Directory.Delete(folder, true); }
+    });
+
+    [Theory]
+    [InlineData("altered")]
+    [InlineData("short")]
+    [InlineData("unsigned")]
+    [InlineData("foreign")]
+    [InlineData("offline")]
+    [InlineData("older")]
+    [InlineData("none")]
+    public async Task BadUpdatesAreNotOffered(string fault) => await Run(() => Window(Usual), async form =>
+    {
+        string folder = Directory.CreateTempSubdirectory("gpm-").FullName;
+        try
+        {
+            using var release = new Release(fault == "older" ? "0.9.0" : "1.0.7") { Fault = fault };
+            Updates(form, release, folder, []);
+            Press(form, "Settings").PerformClick();
+            await Call(form, "CheckUpdate", true);
+            Assert.Contains(fault switch { "offline" => "could not be reached", "older" => "Version 1.0.0", "none" => "No version is published", _ => "was not installed" }, Status(form));
+            Assert.False(File.Exists(Path.Combine(folder, UpdateManifest.Package)));
+            Assert.DoesNotContain(Tree(form).OfType<Button>(), b => b.Visible && b.Text is "Restart and update" or "Update ready" && b.Visible);
+        }
+        finally { Directory.Delete(folder, true); }
+    });
+
+    [Fact]
+    public async Task UpdateModesDecideWhatHappensAlone() => await Run(() => Window(Usual), async form =>
+    {
+        string folder = Directory.CreateTempSubdirectory("gpm-").FullName;
+        try
+        {
+            using var release = new Release("1.0.7");
+            List<(string, bool)> installed = [];
+            Updates(form, release, folder, installed);
+            Press(form, "Settings").PerformClick();
+            RadioButton Mode(string name) => Tree(form).OfType<RadioButton>().Single(r => r.AccessibleName == name);
+            var away = TimeSpan.FromHours(1);
+            typeof(Dashboard).GetField("idle", Hidden)!.SetValue(form, (Func<TimeSpan>)(() => away));
+            Assert.True(Mode("Download, then ask").Checked);
+            Mode("Off").Checked = true;
+            await Call(form, "UpdateTick");
+            Assert.Equal(0, release.Asked);
+            Mode("Only tell me").Checked = true;
+            await Call(form, "UpdateTick");
+            Assert.Contains("1.0.7 is available", Status(form));
+            Assert.False(File.Exists(Path.Combine(folder, UpdateManifest.Package)));
+            Press(form, "Later").PerformClick();
+            int before = release.Asked;
+            // Checked today, so the next automatic check is tomorrow.
+            await Call(form, "UpdateTick");
+            Assert.Equal(before, release.Asked);
+            Mode("Fully automatic").Checked = true;
+            await Call(form, "CheckUpdate", false);
+            away = TimeSpan.FromMinutes(1);
+            await Call(form, "UpdateTick");
+            Assert.Empty(installed);
+            away = TimeSpan.FromHours(1);
+            if (!Busy()) { await Call(form, "UpdateTick"); Assert.Single(installed); }
+            static bool Busy() => (bool)typeof(Dashboard).Assembly.GetType("GPUProcessMonitor.App.NewProgramNotice")!.GetProperty("ScreenBusy", Hidden)!.GetValue(null)!;
+        }
+        finally { Directory.Delete(folder, true); }
     });
 
     [Fact]
@@ -1063,7 +1207,7 @@ public class ModernWindowTests
                 foreach (var size in new[] { form.MinimumSize, new Size(1340, 930), new Size(1900, 1040) })
                 {
                     form.Size = size;
-                    foreach (string screen in new[] { "Monitor", "Activity & evidence", "Connections", "Compare", "Rules", "Settings" })
+                    foreach (string screen in new[] { "Monitor", "Activity & evidence", "Connections", "Compare", "Scan & update", "Rules", "Settings" })
                     {
                         Press(form, screen).PerformClick();
                         await Task.Delay(60);

@@ -5,4 +5,5 @@
   <Project Path="GPUProcessMonitor.App/GPUProcessMonitor.App.csproj" />
   <Project Path="GPUProcessMonitor.Core.Tests/GPUProcessMonitor.Core.Tests.csproj" />
   <Project Path="GPUProcessMonitor.IntegrationTests/GPUProcessMonitor.IntegrationTests.csproj" />
+  <Project Path="GPUProcessMonitor.ReleaseTool/GPUProcessMonitor.ReleaseTool.csproj" />
 </Solution>

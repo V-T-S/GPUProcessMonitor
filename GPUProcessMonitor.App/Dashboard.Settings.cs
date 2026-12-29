@@ -19,9 +19,9 @@ public sealed partial class Dashboard
     {
         var scroll = new System.Windows.Forms.Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
         ThemedGrid.DarkScroll(scroll);
-        var page = Theme.Layout([-1], 44, 162, 84, 124, 86);
+        var page = Theme.Layout([-1], 44, 162, 326, 84, 124, 86);
         page.Dock = DockStyle.Top;
-        page.Height = 500;
+        page.Height = LogicalToDeviceUnits(826);
         page.Controls.Add(Label("Settings", 17, true));
         FlowLayoutPanel Section(string title, params float[] rest)
         {
@@ -45,6 +45,7 @@ public sealed partial class Dashboard
         var note = Label("Icons come from the program files on this PC. Programs without an icon of their own get a plain one. An icon does not prove what a program is.", 9);
         note.ForeColor = Soft;
         look.Parent!.Controls.Add(note);
+        page.Controls.Add(UpdatesCard());
         Section("Startup and tray").Controls.Add(traySwitch);
         var record = Section("Recording");
         record.Controls.Add(logSwitch);
@@ -54,7 +55,6 @@ public sealed partial class Dashboard
         var app = Section("App");
         if (!Installation.RunsFromTarget) app.Controls.Add(new RoundButton(Installation.Installed ? "Replace the installed copy…" : "Install in Program Files…", InstallApp) { AutoSize = true });
         else app.Controls.Add(new RoundButton("Uninstall…", () => { if (AskUninstall() == 0) Close(); }) { AutoSize = true });
-        app.Controls.Add(new RoundButton("Install from a ZIP…", () => InstallPackage(this)) { AutoSize = true });
         app.Controls.Add(new RoundButton("Counter diagnostics", ShowDiagnostics) { AutoSize = true });
         iconSwitch.CheckedChanged += (_, _) => { if (Save(preferences with { ShowIcons = iconSwitch.Checked })) ApplyIcons(); };
         traySwitch.CheckedChanged += (_, _) => Save(preferences with { TrayOnMinimize = traySwitch.Checked });
@@ -80,6 +80,7 @@ public sealed partial class Dashboard
         logSwitch.Checked = preferences.LogNetwork;
         mapSwitch.Checked = preferences.MapHistory;
         syncing = false;
+        showUpdate();
     }
 
     private void ShowTheme()

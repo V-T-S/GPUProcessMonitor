@@ -8,6 +8,8 @@ internal static class Program
     static int Main(string[] args)
     {
         if (args is [Helper.Switch]) return Helper.Run();
+        if (args is [UpdateInstall.ApplySwitch] or [UpdateInstall.ApplySwitch, "back"]) return UpdateInstall.ApplyReal(args.Length == 2);
+        if (args is [UpdateInstall.AfterSwitch]) return UpdateInstall.After();
         if (args.FirstOrDefault() == "--diagnose") return Diagnostics.Run(args);
         if (args is ["--mcp"] or ["--api"]) return AgentApi.Run(args[0] == "--mcp").GetAwaiter().GetResult();
         if(args is ["--light-scan"])

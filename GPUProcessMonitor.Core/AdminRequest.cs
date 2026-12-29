@@ -3,7 +3,7 @@ using System.Net;
 
 namespace GPUProcessMonitor.Core;
 
-public enum AdminAction { Add, Edit, TurnOn, TurnOff, Delete, Backup, Restore, Install, Uninstall, InstallHelper, RemoveHelper }
+public enum AdminAction { Add, Edit, TurnOn, TurnOff, Delete, Backup, Restore, Install, Uninstall, InstallHelper, RemoveHelper, Update, GoBack }
 
 /// <param name="Until">When a timed rule ends. Null lasts until the user removes it.</param>
 public sealed record NewRule(string Id, bool Block, string? Program, string? Address, DateTimeOffset? Until, string? Publisher = null)
@@ -24,7 +24,7 @@ public sealed record RuleEdit(string? Action = null, string? Program = null, str
 /// <summary>One change that needs administrator rights. It is checked again on the administrator side.</summary>
 /// <param name="Raw">The stored rule the user saw. The change stops if the rule is different by now.</param>
 public sealed record AdminRequest(AdminAction Action, NewRule[]? Rules = null, string? Id = null, string? Raw = null, RuleEdit? Edit = null,
-    string? Backup = null, bool RemoveRules = false);
+    string? Backup = null, bool RemoveRules = false, string? Folder = null);
 
 public sealed record AdminResult(bool Done, string? Problem = null);
 

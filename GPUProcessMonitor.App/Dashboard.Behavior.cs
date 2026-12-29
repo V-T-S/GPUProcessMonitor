@@ -16,6 +16,7 @@ public sealed partial class Dashboard
     {
         // Listens only after the user has chosen a mode.
         if (modern) StartNewPrograms();
+        if (modern && settingsFile != null) StartUpdates();
         // Offscreen checks and synthetic collectors must not create personal telemetry logs.
         if (settingsFile == null || collector is not WindowsCollector windows) return;
         behavior = new BehaviorMonitor(preferences.Behavior ?? new BehaviorOptions());

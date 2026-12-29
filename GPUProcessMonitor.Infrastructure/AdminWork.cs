@@ -12,6 +12,8 @@ public sealed class AdminWork(IFirewall firewall, FirewallBackups backups, Func<
             if (request.Action == AdminAction.Install) { Installation.Install(); return new(true); }
             if (request.Action == AdminAction.InstallHelper) { Helper.Install(); return new(true); }
             if (request.Action == AdminAction.RemoveHelper) { Helper.Remove(); return new(true); }
+            if (request.Action == AdminAction.Update) { UpdateInstall.FromFolder(request.Folder ?? "").GetAwaiter().GetResult(); return new(true); }
+            if (request.Action == AdminAction.GoBack) { UpdateInstall.Real.StageBack(); UpdateInstall.Real.Launch(back: true); return new(true); }
             if (request.Action == AdminAction.Uninstall) { Installation.Uninstall(request.RemoveRules); return new(true); }
         }
         catch (Exception e) { return new(false, e.Message); }

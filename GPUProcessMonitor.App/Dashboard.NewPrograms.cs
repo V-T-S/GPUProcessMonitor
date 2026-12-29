@@ -221,7 +221,7 @@ public sealed partial class Dashboard
         service.Controls.Add(Label("Background helper", 11, true), 0, 0);
         service.Controls.Add(Label(helper == null ? "Not installed. New programs are detected only when the monitor runs as administrator." : helper > 0 ? "Running. New programs are detected in standard access." : "Installed, but not running.", 9.5f), 0, 1);
         service.Controls.Add(new RoundButton(helper == null ? "Install helper…" : "Remove helper…", () => ChangeHelper(helper == null)) { Dock = DockStyle.Fill, Margin = new(4, 0, 0, 0) }, 1, 1);
-        var about = Small("A small Windows service that starts with your PC and tells the monitor when a program is blocked. It only detects: it never creates, changes or deletes rules. Notifications appear while the monitor is open or in the system tray.");
+        var about = Small("A small Windows service that starts with your PC and tells the monitor when a program is blocked. It never creates, changes or deletes rules. It also installs updates of this app, but only with a correct signature. Notifications appear while the monitor is open or in the system tray.");
         service.Controls.Add(about, 0, 2);
         service.SetColumnSpan(about, 2);
         page.Controls.Add(service);

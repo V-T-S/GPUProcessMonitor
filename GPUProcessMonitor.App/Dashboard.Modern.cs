@@ -58,8 +58,7 @@ public sealed partial class Dashboard
             BuildActivity(),
             ConnectionsScreen(),
             compareScreen,
-            LaterScreen("Scan & update", "The new layout comes in a later stage. The current scan and update tools open in their own window.",
-                ("Open scan and update tools", ShowSecurity)),
+            ScanScreen(),
             BuildRules(),
             SettingsScreen()];
         for (int i = 0; i < pages.Length; i++)
@@ -72,6 +71,8 @@ public sealed partial class Dashboard
             host.Controls.Add(pages[i]);
             screens[name] = (pages[i], button);
         }
+        updateHint.Click += (_, _) => ShowScreen("Settings");
+        menu.Controls.Add(updateHint);
         Controls.Add(root);
         ShowScreen("Monitor");
         Load += (_, _) =>
@@ -131,21 +132,6 @@ public sealed partial class Dashboard
             traffic.ShowValue(ProcessTable.Speed(down + up), $"↓ {ProcessTable.Speed(down)}   ↑ {ProcessTable.Speed(up)}", null);
             hints.SetToolTip(traffic, $"Down {ProcessTable.Speed(down)}\nUp {ProcessTable.Speed(up)}");
         }
-    }
-
-    private static Control LaterScreen(string title, string text, params (string Name, Action Open)[] actions)
-    {
-        var page = Theme.Layout([-1], 44, 110, -1);
-        page.Controls.Add(Label(title, 17, true));
-        var card = new Card([-1], -1, 40);
-        var note = Label(text, 10);
-        note.ForeColor = Soft;
-        card.Controls.Add(note);
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        foreach (var (name, open) in actions) flow.Controls.Add(new RoundButton(name, open) { AutoSize = true });
-        card.Controls.Add(flow);
-        page.Controls.Add(card);
-        return page;
     }
 
     private Control UsageLimits(Action saved)

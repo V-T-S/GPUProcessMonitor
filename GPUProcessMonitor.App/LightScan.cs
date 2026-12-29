@@ -41,7 +41,20 @@ internal static class LightScan
 
     private record Entry(string Name,int Pid,string? Path,string Signature);
 
+    internal sealed record Flagged(string Name,int Pid,string? Path,string Flag);
+    internal sealed record Result(DateTime Started,int Programs,Flagged[] Flags);
+
     internal static async Task<string> Run()
+    {
+        var scan=await Scan();
+        int suspicious=scan.Flags.Count(x=>x.Flag.StartsWith("Suspicious",StringComparison.Ordinal));
+        var report=new StringBuilder().AppendLine($"Snapshot {scan.Started:G}   |   {scan.Programs} processes   |   {suspicious} suspicious   |   {scan.Flags.Length-suspicious} unidentified");
+        foreach(var entry in scan.Flags)
+            report.AppendLine().AppendLine($"{entry.Name}   PID {entry.Pid}   |   {entry.Flag}").AppendLine(entry.Path);
+        return report.ToString();
+    }
+
+    internal static async Task<Result> Scan()
     {
         var started=DateTime.Now;
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
@@ -64,13 +77,8 @@ internal static class LightScan
         if(entries is not {Length:>0}) throw new InvalidOperationException("No processes returned.");
         if(entries.All(e=>e.Signature=="Unavailable"))
             throw new InvalidOperationException("No executable signatures could be checked. Check access to Windows PowerShell and process paths.");
-        var flags=entries.Select(e=>(Process:e,Flag:GpuReview.Flag(e.Name,e.Path,e.Signature)))
-            .Where(x=>x.Flag!=null).OrderBy(x=>x.Flag).ThenBy(x=>x.Process.Name).ToArray();
-        int suspicious=flags.Count(x=>x.Flag!.StartsWith("Suspicious",StringComparison.Ordinal));
-        var report=new StringBuilder().AppendLine($"Snapshot {started:G}   |   {entries.Length} processes   |   {suspicious} suspicious   |   {flags.Length-suspicious} unidentified");
-        foreach(var (entry,flag) in flags)
-            report.AppendLine().AppendLine($"{entry.Name}   PID {entry.Pid}   |   {flag}").AppendLine(entry.Path);
-        return report.ToString();
+        return new(started,entries.Length,[..entries.Select(e=>(Process:e,Flag:GpuReview.Flag(e.Name,e.Path,e.Signature)))
+            .Where(x=>x.Flag!=null).OrderBy(x=>x.Flag).ThenBy(x=>x.Process.Name).Select(x=>new Flagged(x.Process.Name,x.Process.Pid,x.Process.Path,x.Flag!))]);
     }
 }
 

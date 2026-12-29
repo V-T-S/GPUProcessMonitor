@@ -274,6 +274,7 @@ public sealed partial class Dashboard : Form
             if (preferences.LogNetwork) (trafficLog ??= new TrafficLog(TrafficLog.Folder)).Record(data);
             defender.Refresh();
             findings = review.Check(data, sampler.Interval, defender.Files);
+            if (CurrentScreen == "Scan & update") refreshScan();
             risks.Text = $"AV-Scan ({findings.Length + (behavior?.AlertCount ?? 0)})";
             risks.ForeColor = findings.Length > 0 || (behavior?.AlertCount ?? 0) > 0 ? Orange : Ink;
             if (modern) UpdateSuggestions(data);

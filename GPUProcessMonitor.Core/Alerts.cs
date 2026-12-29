@@ -2,12 +2,15 @@ namespace GPUProcessMonitor.Core;
 
 public sealed record Preferences(int Interval = 1000, int History = 60, bool Sensors = false,
     int GpuThreshold = 0, int MemoryThreshold = 0, bool TrayOnMinimize = false, bool LogNetwork = false, bool MapHistory = true, bool StartFull = true, int DashboardVersion = 1, int ColorTheme = 0, BehaviorOptions? Behavior = null,
-    bool ShowIcons = true, int MonitorColumns = 0, NewProgramMode NewPrograms = NewProgramMode.Off)
+    bool ShowIcons = true, int MonitorColumns = 0, NewProgramMode NewPrograms = NewProgramMode.Off,
+    UpdateMode Updates = UpdateMode.Ask, int UpdateDays = 1)
 {
     public Preferences Normalize() => this with
     {
         Interval = Interval is 1000 or 2000 or 5000 or 10000 ? Interval : 1000,
         NewPrograms = Enum.IsDefined(NewPrograms) ? NewPrograms : NewProgramMode.Off,
+        Updates = Enum.IsDefined(Updates) ? Updates : UpdateMode.Ask,
+        UpdateDays = UpdateDays == 7 ? 7 : 1,
         History = History is 60 or 300 or 900 or 3600 ? History : 60,
         GpuThreshold = Math.Clamp(GpuThreshold, 0, 100),
         MemoryThreshold = Math.Clamp(MemoryThreshold, 0, 100)

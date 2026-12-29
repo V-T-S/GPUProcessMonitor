@@ -10,7 +10,8 @@ namespace GPUProcessMonitor.Infrastructure;
 /// <summary>The copy in Program Files, where other programs cannot change it without approval.</summary>
 public static class Installation
 {
-    private const string Name = "GPU Process Monitor", Program = "GPUProcessMonitor.App.exe", Key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GPUProcessMonitor";
+    internal const string Key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GPUProcessMonitor";
+    private const string Name = "GPU Process Monitor", Program = "GPUProcessMonitor.App.exe";
     public static string Target => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Name);
     public static string Executable => Path.Combine(Target, Program);
     private static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Name + ".lnk");
@@ -42,7 +43,8 @@ public static class Installation
     }
 
     /// <summary>Copies only files that belong to the program, and replaces an older copy only when the new one is complete.</summary>
-    public static int CopyProgram(string from, string to)
+    /// <param name="keep">Where the older copy goes. Null deletes it.</param>
+    public static int CopyProgram(string from, string to, string? keep = null)
     {
         string list = Path.Combine(from, "GPUProcessMonitor.App.deps.json");
         if (!File.Exists(Path.Combine(from, Program)) || !File.Exists(list) || !File.Exists(Path.Combine(from, "coreclr.dll")))
@@ -77,7 +79,15 @@ public static class Installation
             catch { if (Directory.Exists(old)) Directory.Move(old, to); throw; }
         }
         catch { if (Directory.Exists(fresh)) Directory.Delete(fresh, true); throw; }
-        if (Directory.Exists(old)) Directory.Delete(old, true);
+        if (Directory.Exists(old))
+        {
+            if (keep != null)
+            {
+                if (Directory.Exists(keep)) Directory.Delete(keep, true);
+                Directory.Move(old, keep);
+            }
+            else Directory.Delete(old, true);
+        }
         return all.Length;
     }
 
@@ -102,6 +112,8 @@ public static class Installation
                 }
         }
         Helper.Remove();
+        foreach (string rest in new[] { UpdateInstall.Real.Staged, UpdateInstall.Real.Previous })
+            try { if (Directory.Exists(rest)) Directory.Delete(rest, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         File.Delete(Shortcut);
         Registry.LocalMachine.DeleteSubKeyTree(Key, false);
         // The running program cannot delete itself, so Windows does it a few seconds later.
