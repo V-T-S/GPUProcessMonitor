@@ -9,7 +9,7 @@ namespace GPUProcessMonitor.App;
 // What the screen needs from the window around it.
 internal sealed record RuleLinks(Func<AlertRuleFile> Alerts, Func<BehaviorMonitor?> Monitor, AlertReviews Reviews, Func<FirewallState> Read,
     Func<string?, Bitmap?> Icon, Action<string> ShowAlerts, Action<string> OpenLocation, Func<Action, Control> Limits,
-    Func<BehaviorOptions> Options, Action<BehaviorOptions> SaveOptions, Action<Exception> Error, RuleActions Actions);
+    Func<BehaviorOptions> Options, Action<BehaviorOptions> SaveOptions, Action<Exception> Error, RuleActions Actions, Func<Control> NewPrograms);
 
 /// <param name="Add">Block or allow, then the program and the address.</param>
 internal sealed record RuleActions(Action<bool, string?, string?> Add, Action<FirewallRule> Switch, Action<FirewallRule> Delete, Action<FirewallRule> Edit, Action Backups, Action Import);
@@ -39,12 +39,12 @@ internal sealed class RulesScreen : TableLayoutPanel
     private readonly ToolTip hints = new() { AutoPopDelay = 18000 };
     private readonly Dictionary<string, (Control Page, RoundButton Button)> tabs = [];
     private readonly System.Windows.Forms.Panel pages = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly System.Windows.Forms.Panel limitsPage = new() { Dock = DockStyle.Fill }, watchPage = new() { Dock = DockStyle.Fill };
+    private readonly System.Windows.Forms.Panel newPage = new() { Dock = DockStyle.Fill }, limitsPage = new() { Dock = DockStyle.Fill }, watchPage = new() { Dock = DockStyle.Fill };
 
     private readonly Label source = Label("Reading the rules on this PC…", 9.5f), counts = Label("", 9);
     private readonly RoundButton again, badOnly = new("Invalid or duplicate"), create, undo, export;
     private readonly TextBox search = Input("Search rules", "Search rules (! excludes)");
-    private readonly ComboBox kinds = Combo("Rule type", "All types", "Alert", "Block", "Allow", "Temporary", "Turned off"), owners = Combo("Managed by", ["Managed by anyone", .. Owners]);
+    private readonly ComboBox kinds = Combo("Rule type", "All types", "Alert", "Block", "Allow", "Temporary", "Turned off", "Made by learning mode"), owners = Combo("Managed by", ["Managed by anyone", .. Owners]);
     private readonly TableLayoutPanel card;
 
     private readonly TableLayoutPanel form;
@@ -200,14 +200,6 @@ internal sealed class RulesScreen : TableLayoutPanel
         limits.ForeColor = Soft;
         card.Controls.Add(limits, 0, 5);
 
-        var later2 = new Card([-1], 26, -1);
-        later2.Controls.Add(Label("New programs that try to connect", 11, true));
-        var text = Label("Learning mode and the background helper come in a later stage. Until then nothing is allowed or blocked automatically by this monitor.", 10);
-        text.ForeColor = Soft;
-        text.TextAlign = ContentAlignment.TopLeft;
-        later2.Controls.Add(text);
-        var newPage = Theme.Layout([-1], 100, -1);
-        newPage.Controls.Add(later2);
         Control[] content = [card, newPage, limitsPage, watchPage];
         for (int i = 0; i < Tabs.Length; i++)
         {
@@ -253,6 +245,7 @@ internal sealed class RulesScreen : TableLayoutPanel
             foreach (var old in page.Controls.Cast<Control>().ToArray()) old.Dispose();
             page.Controls.Add(content());
         }
+        if (name == "New programs") Fill(newPage, links.NewPrograms);
         if (name == "Usage limits") Fill(limitsPage, () => links.Limits(() => tabs[name].Button.Focus()));
         if (name == "Monitoring & response") Fill(watchPage, WatchPage);
         pages.SuspendLayout();
@@ -289,6 +282,17 @@ internal sealed class RulesScreen : TableLayoutPanel
         ClearFilters();
         Filter();
     }
+
+    public int LearnedCount => all.Count(l => l.Rule?.Learned == true);
+    public bool ControlInstalled => state?.ControlInstalled == true;
+    public void ShowLearned()
+    {
+        ShowTab("Rules");
+        ClearFilters();
+        kinds.SelectedIndex = 6;
+    }
+    /// <summary>Shows the current state again when the New programs tab is open.</summary>
+    public void RefreshNew() { if (newPage.Visible) ShowTab("New programs"); }
 
     /// <summary>While Windows asks for approval, no second change can start.</summary>
     public void Busy(string? text)
@@ -396,7 +400,8 @@ internal sealed class RulesScreen : TableLayoutPanel
         string[] terms = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         IEnumerable<Line> found = all.Where(l => terms.All(t => t[0] == '!' ? t.Length == 1 || !l.Text.Contains(t[1..], StringComparison.OrdinalIgnoreCase) :
             l.Text.Contains(t, StringComparison.OrdinalIgnoreCase)));
-        if (kinds.SelectedIndex == 5) found = found.Where(l => !l.On);
+        if (kinds.SelectedIndex == 6) found = found.Where(l => l.Rule?.Learned == true);
+        else if (kinds.SelectedIndex == 5) found = found.Where(l => !l.On);
         else if (kinds.SelectedIndex == 4) found = found.Where(l => l.Rule?.Until != null);
         else if (kinds.SelectedIndex > 0) found = found.Where(l => l.Action == kinds.Text);
         if (owners.SelectedIndex > 0) found = found.Where(l => l.Owner == owners.Text);
@@ -558,7 +563,7 @@ internal sealed class RulesScreen : TableLayoutPanel
             : line.Late ? "This timed rule should have ended. Its scheduled task did not run. You can delete it here."
             : line.Rule is { Missing: true } ? "The program file no longer exists, so this rule does nothing now."
             : line.Rule is { Duplicate: true } ? "Another rule that is on does exactly the same thing."
-            : line.Rule!.Owner == RuleOwner.Policy ? "Set by an organization policy, so it can only be viewed." : line.Rule.Owner == RuleOwner.Monitor ? "Created by this monitor." + (line.Rule.Until is { } end ? $" Ends {end.LocalDateTime:g}." : "")
+            : line.Rule!.Owner == RuleOwner.Policy ? "Set by an organization policy, so it can only be viewed." : line.Rule.Owner == RuleOwner.Monitor ? (line.Rule.Learned ? "Created by learning mode of this monitor." : "Created by this monitor.") + (line.Rule.Until is { } end ? $" Ends {end.LocalDateTime:g}." : "")
             : "Not created by this monitor. Changing it asks you first and saves a backup.";
         Set(note, about);
         note.ForeColor = line.Bad || gap != null ? Orange : Soft;

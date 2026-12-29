@@ -39,6 +39,8 @@ public sealed record FirewallRule(string Id, RuleSource Source, string Raw)
     public DateTimeOffset? Until { get; init; }
     public bool Duplicate { get; init; }
 
+    /// <summary>Allowed automatically by this monitor.</summary>
+    public bool Learned => Owner == RuleOwner.Monitor && Description.StartsWith(NewRule.Learned, StringComparison.Ordinal);
     public RuleOwner Owner => Source == RuleSource.Policy ? RuleOwner.Policy : Group == OwnGroup ? RuleOwner.Monitor :
         Group == ControlGroup ? RuleOwner.FirewallControl : RuleOwner.Windows;
     /// <summary>The rule covers only some of the traffic of its program.</summary>

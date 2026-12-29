@@ -7,6 +7,7 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is [Helper.Switch]) return Helper.Run();
         if (args.FirstOrDefault() == "--diagnose") return Diagnostics.Run(args);
         if (args is ["--mcp"] or ["--api"]) return AgentApi.Run(args[0] == "--mcp").GetAwaiter().GetResult();
         if(args is ["--light-scan"])

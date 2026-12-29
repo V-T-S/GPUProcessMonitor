@@ -3,18 +3,18 @@ using System.Net;
 
 namespace GPUProcessMonitor.Core;
 
-public enum AdminAction { Add, Edit, TurnOn, TurnOff, Delete, Backup, Restore, Install, Uninstall }
+public enum AdminAction { Add, Edit, TurnOn, TurnOff, Delete, Backup, Restore, Install, Uninstall, InstallHelper, RemoveHelper }
 
 /// <param name="Until">When a timed rule ends. Null lasts until the user removes it.</param>
-public sealed record NewRule(string Id, bool Block, string? Program, string? Address, DateTimeOffset? Until)
+public sealed record NewRule(string Id, bool Block, string? Program, string? Address, DateTimeOffset? Until, string? Publisher = null)
 {
-    public const string Prefix = "GPUProcessMonitor-";
+    public const string Prefix = "GPUProcessMonitor-", Learned = "Created by learning mode of GPU Process Monitor.";
     public static NewRule Create(bool block, string? program, string? address, TimeSpan? lasts) =>
         new(Prefix + Guid.NewGuid().ToString("D"), block, program, address, lasts is { } time ? DateTimeOffset.UtcNow + time : null);
 
     /// <summary>Unique, because the Windows firewall command that ends a timed rule finds it by name.</summary>
     public string Title => $"GPU Process Monitor: {(Block ? "block" : "allow")} {Plain(Address ?? Path.GetFileName(Program) ?? "")} ({Id[Prefix.Length..][..8]})";
-    public string Note => "Created by GPU Process Monitor." + (Until is { } end ? $" [until={end.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)}]" : "");
+    public string Note => (Publisher is { } name ? $"{Learned} Signed by {Plain(name)}." : "Created by GPU Process Monitor.") + (Until is { } end ? $" [until={end.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)}]" : "");
     private static string Plain(string text) => new(text.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' or ' ' or '/' or ':').Take(80).ToArray());
 }
 
@@ -52,6 +52,7 @@ public static class RuleGuard
         if (!r.Id.StartsWith(NewRule.Prefix, StringComparison.Ordinal) || !Guid.TryParseExact(r.Id[NewRule.Prefix.Length..], "D", out _)) return "The rule has no valid ID.";
         if (r.Program == null && r.Address == null) return "Choose a program or an address. A rule without either would apply to everything.";
         if (r.Program != null && BadProgram(r.Program, exists ?? File.Exists) is { } bad) return bad;
+        if (r.Publisher != null && (r.Block || r.Program == null || r.Address != null || NewPrograms.RunsOtherCode(r.Program))) return "Learning mode can only allow one signed program.";
         if (r.Block && Critical(r.Program)) return "Windows or its protection needs this program, so it cannot be blocked.";
         if (r.Address != null && BadAddress(r.Address, r.Block) is { } wrong) return wrong;
         if (r.Until is { } end && (end < DateTimeOffset.UtcNow.AddSeconds(20) || end > DateTimeOffset.UtcNow.AddDays(366))) return "The end time is not valid.";

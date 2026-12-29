@@ -16,7 +16,7 @@ public sealed partial class Dashboard
         reason => { ShowScreen("Activity & evidence"); activityScreen!.ShowAlerts(reason); },
         file => OpenLocation(new GpuProcess(new(default, "", file), null, null, [])), UsageLimits,
         () => behavior?.Options ?? preferences.Behavior ?? new(), SaveMonitoring, ShowError,
-        new(ChangeFromForm, SwitchRule, DeleteRule, EditRule, BackupPage, ImportRules)));
+        new(ChangeFromForm, SwitchRule, DeleteRule, EditRule, BackupPage, ImportRules), NewProgramsPage));
 
     private void LoadAlertRules()
     {

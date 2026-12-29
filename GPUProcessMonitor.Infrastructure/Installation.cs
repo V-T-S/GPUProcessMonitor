@@ -20,7 +20,10 @@ public static class Installation
     public static void Install()
     {
         if (RunsFromTarget) throw new InvalidOperationException("This copy is already the installed one.");
-        CopyProgram(AppContext.BaseDirectory, Target);
+        bool helper = Helper.Process() > 0;
+        if (helper) Helper.Stop();
+        try { CopyProgram(AppContext.BaseDirectory, Target); }
+        finally { if (helper) Helper.Start(); }
         // Settings, rules and history stay in the user's own data folder.
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
         dynamic link = shell.CreateShortcut(Shortcut);
@@ -98,6 +101,7 @@ public static class Installation
                     if (rule.Until != null) firewall.Unschedule(id);
                 }
         }
+        Helper.Remove();
         File.Delete(Shortcut);
         Registry.LocalMachine.DeleteSubKeyTree(Key, false);
         // The running program cannot delete itself, so Windows does it a few seconds later.

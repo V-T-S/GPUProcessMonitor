@@ -18,19 +18,19 @@ public sealed partial class Dashboard
 
     internal static bool Blockable(string? path) => path != null && Path.IsPathFullyQualified(path) && !RuleGuard.Critical(path);
 
-    private void BlockNetwork(string name, string? path) => ChangeNetwork(true, path, null, name);
+    private void BlockNetwork(string name, string? path) => _ = ChangeNetwork(true, path, null, name);
     private void BlockAddress(IPAddress ip, ProcessKey key, string name)
     {
         string? path = EntryFor(key)?.Path;
-        ChangeNetwork(true, Blockable(path) ? path : null, ip.ToString(), name);
+        _ = ChangeNetwork(true, Blockable(path) ? path : null, ip.ToString(), name);
     }
     private void ChangeFromForm(bool block, string? program, string? address)
     {
         if (program != null && !Path.IsPathFullyQualified(program)) throw new InvalidOperationException("A firewall rule needs the full path of the program. Use Browse to choose it.");
-        ChangeNetwork(block, program, address, program == null ? "" : Path.GetFileName(program));
+        _ = ChangeNetwork(block, program, address, program == null ? "" : Path.GetFileName(program));
     }
 
-    private async void ChangeNetwork(bool block, string? path, string? address, string name)
+    private async Task<bool> ChangeNetwork(bool block, string? path, string? address, string name)
     {
         try
         {
@@ -48,7 +48,7 @@ public sealed partial class Dashboard
             var choice = ConfirmDialog.Decide(this, $"{(block ? "Block" : "Allow")} {what}{(address != null ? "?" : block ? " from the network?" : " through the firewall?")}", risk,
                 NeedsRights + " Undo under Rules. That removes only this rule; your other firewall rules still apply.", block ? address == null ? "Block network" : "Block IP" : "Allow",
                 new(Timed: true, OnlyProgram: path == null ? null : Path.GetFileName(path), AskScope: address != null, Option: block && address == null ? "Alert me if this program starts again" : null));
-            if (choice == null) return;
+            if (choice == null) return false;
             var rule = NewRule.Create(block, choice.EveryProgram ? null : path, address, choice.Lasts);
             if (Twin(await Task.Run(storedRules), rule) is { } same)
             {
@@ -56,15 +56,16 @@ public sealed partial class Dashboard
                 await rulesScreen!.Reload(same);
                 throw new InvalidOperationException("This monitor already has the same rule. It is selected in the list.");
             }
-            if (!await Apply(new(AdminAction.Add, [rule]), rule.Id)) return;
+            if (!await Apply(new(AdminAction.Add, [rule]), rule.Id)) return false;
             if (choice.Option) AlertOnStart(name, path);
             rulesScreen!.CloseForm();
             ShowScreen("Rules");
             rulesScreen.ShowTab("Rules");
             await rulesScreen.Reload(rule.Id);
             await CheckKept(rule.Id);
+            return true;
         }
-        catch (Exception e) { ShowError(e); }
+        catch (Exception e) { ShowError(e); return false; }
     }
 
     private static string? Twin(Dictionary<string, string> stored, NewRule rule) => stored.Select(s => FirewallRule.Parse(s.Key, s.Value))
@@ -92,7 +93,7 @@ public sealed partial class Dashboard
             if (!IsDisposed) rulesScreen.Busy(null);
         }
         if (IsDisposed) return false;
-        if (request.Action is not (AdminAction.Install or AdminAction.Uninstall)) await rulesScreen.Reload(select);
+        if (request.Action is not (AdminAction.Install or AdminAction.Uninstall or AdminAction.InstallHelper or AdminAction.RemoveHelper)) await rulesScreen.Reload(select);
         if (result.Problem != null) MessageBox.Show(this, result.Problem, Text, MessageBoxButtons.OK, result.Done ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         return result.Done;
     }
@@ -247,7 +248,7 @@ public sealed partial class Dashboard
                 if (grid.CurrentRow?.Tag is not BackupInfo b) return;
                 var (back, gone, changed) = b.Against(await Task.Run(storedRules));
                 var choice = ConfirmDialog.Decide(this, $"Restore the firewall rules of {b.Time.LocalDateTime:g}?",
-                    $"{back:N0} missing rules come back and {changed:N0} change back. {gone:N0} rules are newer than the backup and stay, unless you remove them below. Removing them can cut off programs allowed since then.",
+                    $"Missing rules that come back: {back:N0}. Changed rules that change back: {changed:N0}. Rules newer than the backup: {gone:N0}. They stay, unless you remove them below. Removing them can cut off programs allowed since then.",
                     NeedsRights + " The monitor backs up the rules of now first, so you can return to them.", "Restore",
                     new(Option: gone > 0 ? $"Also remove the {gone:N0} newer rules" : null, OptionOn: false));
                 if (choice == null) return;
@@ -295,7 +296,7 @@ public sealed partial class Dashboard
     {
         try
         {
-            if (!ConfirmDialog.Ask(this, "Install in Program Files?", "An installed copy is replaced. Close it first. This copy stays where it is; you can delete it later.",
+            if (!ConfirmDialog.Ask(this, "Install in Program Files?", "An installed copy is replaced. Close it first. The background helper restarts if it is installed. This copy stays where it is; you can delete it later.",
                 NeedsRights + $" Installs to {Installation.Target} with a Start menu entry. Remove it in Windows Settings under Apps.", "Install")) return;
             if (!await Apply(new(AdminAction.Install))) return;
             if (MessageBox.Show(this, "Installed. Open the installed copy now and close this one?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;

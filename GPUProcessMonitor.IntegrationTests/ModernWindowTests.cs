@@ -609,6 +609,96 @@ public class ModernWindowTests
         await asked;
     });
 
+    private static Action<BlockedConnection> Listen(Dashboard form, NewProgramMode mode, bool administrator, Func<string, string?> publisher)
+    {
+        Action<BlockedConnection>? send = null;
+        void Set(string name, object value) => typeof(Dashboard).GetField(name, Hidden)!.SetValue(form, value);
+        Set("administrator", (Func<bool>)(() => administrator));
+        Set("publisherOf", publisher);
+        Set("helperProcess", (Func<uint?>)(() => administrator ? null : 1u));
+        Set("listen", (Func<Action<BlockedConnection>, bool, IDisposable>)((found, _) => { send = found; return new MemoryStream(); }));
+        Set("blockedDelay", 0);
+        typeof(Dashboard).GetMethod("SetMode", Hidden)!.Invoke(form, [mode]);
+        return send!;
+    }
+
+    private static Form? Notice(Dashboard form) => (Form?)typeof(Dashboard).GetField("notice", Hidden)!.GetValue(form);
+    private static BlockedConnection Try(string program) => new(DateTimeOffset.Now, program, "192.0.2.1", 443, "TCP");
+    private static readonly string Ping = Path.Combine(Environment.SystemDirectory, "ping.exe"), Where = Path.Combine(Environment.SystemDirectory, "where.exe");
+
+    [Fact]
+    public async Task LearningModeAllowsSignedAndAsksAboutUnsignedPrograms() => await Run(() => Window(Usual), async form =>
+    {
+        string folder = Directory.CreateTempSubdirectory("gpm-").FullName;
+        try
+        {
+            var fake = new FakeFirewall();
+            Use(form, fake, new(folder));
+            typeof(Dashboard).GetField("sendAdmin", Hidden)!.SetValue(form, (Func<AdminRequest, Task<AdminResult>>)(r => Task.FromResult(new AdminWork(fake, new(folder), _ => "Example").Change(r))));
+            var send = Listen(form, NewProgramMode.Learn, true, p => p == Ping ? "Example" : null);
+            Press(form, "Rules").PerformClick();
+            send(Try(Ping));
+            await Until(() => fake.Stored.Count == 1, "automatic rule");
+            Assert.True(FirewallRule.Parse("x", fake.Stored.Values.Single()).Learned);
+            Assert.Null(Notice(form));
+            send(Try(Where));
+            await Until(() => Notice(form) != null, "notice");
+            Assert.Contains(Tree(Notice(form)!), c => c.Text.Contains("not signed by a publisher"));
+            if (Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE") is { } shots)
+            {
+                using var image = new Bitmap(Notice(form)!.Width, Notice(form)!.Height);
+                Notice(form)!.DrawToBitmap(image, new(Point.Empty, image.Size));
+                image.Save(Path.Combine(shots, "notice.png"));
+            }
+            Assert.Single(fake.Stored);
+            Press(form, "New programs").PerformClick();
+            Press(form, "Show rules made by learning mode (1)").PerformClick();
+            Assert.Equal(1, Named(form, "Rules list").RowCount);
+
+            // The buttons of the notice lead to the same question as everywhere else.
+            var asked = Confirm(form, dialog => { Assert.Contains(Tree(dialog), c => c.Text.StartsWith("Block where.exe")); Press(dialog, "Cancel").PerformClick(); });
+            Press(Notice(form)!, "Block…").PerformClick();
+            await asked;
+            Assert.Single(fake.Stored);
+            // It is not shown twice.
+            send(Try(Where));
+            await Task.Delay(1500);
+            Assert.Null(Notice(form));
+        }
+        finally { Directory.Delete(folder, true); }
+    });
+
+    [Fact]
+    public async Task StandardAccessAlwaysNotifiesAndCoveredProgramsStayQuiet() => await Run(() => Window(Usual), async form =>
+    {
+        var fake = new FakeFirewall();
+        Use(form, fake);
+        var send = Listen(form, NewProgramMode.Learn, false, _ => "Example");
+        // A block rule for it already exists, so nothing is said.
+        send(Try(Notepad));
+        send(Try(Ping));
+        await Until(() => Notice(form) != null, "notice");
+        Assert.Contains(Tree(Notice(form)!), c => c.Text.Contains("standard access"));
+        Assert.Empty(fake.Stored);
+        Press(form, "Rules").PerformClick();
+        Press(form, "New programs").PerformClick();
+        Assert.Contains(Tree(form), c => c.Visible && c.Text == "Blocked since the monitor started (1)");
+        Press(Notice(form)!, "Not now").PerformClick();
+        await Until(() => Notice(form) == null, "closed notice");
+        Tree(form).OfType<RadioButton>().Single(r => r.AccessibleName == "Do not notify me").Checked = true;
+        await Until(() => Tree(form).Any(c => c.Visible && c.Text.EndsWith("no notifications are shown.")), "mode off");
+    });
+
+    [Fact]
+    public async Task LearningModeIsOffUntilChosen() => await Run(() => Window(Usual), form =>
+    {
+        Press(form, "Rules").PerformClick();
+        Press(form, "New programs").PerformClick();
+        Assert.Equal("Do not notify me", Tree(form).OfType<RadioButton>().Single(r => r.Checked).AccessibleName);
+        Assert.Null(typeof(Dashboard).GetField("blockedSource", Hidden)!.GetValue(form));
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public async Task EndProcessNeedsTheTickAndCancelKeepsItRunning()
     {

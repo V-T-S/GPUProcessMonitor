@@ -3,13 +3,15 @@ using GPUProcessMonitor.Core;
 namespace GPUProcessMonitor.Infrastructure;
 
 /// <summary>Carries out one checked change. Runs with administrator rights.</summary>
-public sealed class AdminWork(IFirewall firewall, FirewallBackups backups)
+public sealed class AdminWork(IFirewall firewall, FirewallBackups backups, Func<string, string?>? publisher = null)
 {
     public static AdminResult Run(AdminRequest request)
     {
         try
         {
             if (request.Action == AdminAction.Install) { Installation.Install(); return new(true); }
+            if (request.Action == AdminAction.InstallHelper) { Helper.Install(); return new(true); }
+            if (request.Action == AdminAction.RemoveHelper) { Helper.Remove(); return new(true); }
             if (request.Action == AdminAction.Uninstall) { Installation.Uninstall(request.RemoveRules); return new(true); }
         }
         catch (Exception e) { return new(false, e.Message); }
@@ -56,6 +58,9 @@ public sealed class AdminWork(IFirewall firewall, FirewallBackups backups)
     {
         if (rules.Length is 0 or > 500) throw new InvalidOperationException("There is nothing to add.");
         foreach (var rule in rules) if (RuleGuard.Check(rule) is { } problem) throw new InvalidOperationException(problem);
+        // The file could have been exchanged since the window looked at it.
+        foreach (var rule in rules)
+            if (rule.Publisher != null && (publisher ?? Signatures.Publisher)(rule.Program!) != rule.Publisher) throw new InvalidOperationException("The signature of the program could not be confirmed.");
         List<NewRule> done = [];
         try
         {
