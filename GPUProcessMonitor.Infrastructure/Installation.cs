@@ -58,7 +58,7 @@ public static class Installation
                             foreach (var file in files.EnumerateObject()) known.Add(Path.GetFileName(file.Name));
         bool Ours(string relative) => known.Contains(Path.GetFileName(relative)) || !relative.Contains('\\') && relative.StartsWith("GPUProcessMonitor.", StringComparison.OrdinalIgnoreCase) ||
             Part(Path.GetDirectoryName(relative) ?? "", Path.GetFileName(relative)) || AlertRule.Under(relative, "docs") || AlertRule.Under(relative, "licenses");
-        // The tracing library loads these itself, so the list of the build does not name them. Without them there are no network speeds as administrator.
+        // These belong to the tracing library, but the list of the build does not name them. Network speeds work without them; they are copied so that the installed copy is complete.
         bool Part(string folder, string name) => folder.Equals("amd64", StringComparison.OrdinalIgnoreCase) && name.ToLowerInvariant() is "kerneltracecontrol.dll" or "msdia140.dll" ||
             folder.Length > 0 && name.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase) && known.Contains(name[..^".resources.dll".Length] + ".dll");
         // One folder level is enough for languages, documents and licenses.
