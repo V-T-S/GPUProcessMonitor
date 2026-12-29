@@ -6,7 +6,17 @@ This file starts with version 1.0.0. The older measurements below describe earli
 
 Tested on one PC: Windows 11 Pro (build 26200) x64, one graphics card in use, 100% display scaling, .NET SDK 10.0.405.
 
-@@RESULT@@
+All 165 automatic tests passed, with live GPU counters and sensors required. One optional test, which needs a chosen workload to be running, was skipped.
+
+A 25-minute off-screen run compared this version with the last one before the redesign, both with standard access and one reading per second. The new version changed its screen every 10 seconds and had the map open, later as a globe. The old version stayed on one screen, so the figures show stability and are not a direct speed comparison.
+
+| | Version 1.0.0 | Before the redesign |
+|---|---|---|
+| Processor time | 51 s in 1,502 s (3.4% of one core) | 20 s in 1,492 s (1.3% of one core) |
+| Private memory after 12, 18 and 24 minutes | 146, 151 and 150 MiB | 81, 85 and 85 MiB |
+| Windows handles after 2 and 24 minutes | 585 and 582 | 527 and 528 |
+
+Memory includes up to one hour of chart history, so it can still grow slowly during the first hour. Runs of several hours were not tested.
 
 Tried for real, besides the automatic tests:
 
