@@ -79,7 +79,7 @@ Click **World map** to open it. Green dots move toward your PC for downloads, or
 - Scroll to zoom, drag to move, click a country to filter. **3D globe** switches the view, and **Full screen** has automatic rotation.
 - **Connections**, **History** and **Routes** are beside the map. History shows the last hour, day or 7 days, with totals or a replay.
 - **Live ping** and **Auto trace** send real ping requests to the addresses that are shown. Both are off at first.
-- Countries are estimates from tables on this PC. No address is sent anywhere to look it up. VPNs and large networks can make them wrong.
+- Countries are estimates from tables on origin PC. No address is sent anywhere to look it up. VPNs and large networks can make them incorrect or misleading.
 - Host names come from the Windows DNS cache. They are possible names, not proof of the site that was visited.
 
 ## Compare and layouts
