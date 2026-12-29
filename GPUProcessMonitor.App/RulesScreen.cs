@@ -9,7 +9,10 @@ namespace GPUProcessMonitor.App;
 // What the screen needs from the window around it.
 internal sealed record RuleLinks(Func<AlertRuleFile> Alerts, Func<BehaviorMonitor?> Monitor, AlertReviews Reviews, Func<FirewallState> Read,
     Func<string?, Bitmap?> Icon, Action<string> ShowAlerts, Action<string> OpenLocation, Func<Action, Control> Limits,
-    Func<BehaviorOptions> Options, Action<BehaviorOptions> SaveOptions, Action<Exception> Error);
+    Func<BehaviorOptions> Options, Action<BehaviorOptions> SaveOptions, Action<Exception> Error, RuleActions Actions);
+
+/// <param name="Add">Block or allow, then the program and the address.</param>
+internal sealed record RuleActions(Action<bool, string?, string?> Add, Action<FirewallRule> Switch, Action<FirewallRule> Delete, Action<FirewallRule> Edit, Action Backups, Action Import);
 
 // Rules: the firewall rules of this PC, for viewing, and the alert rules of this monitor.
 internal sealed class RulesScreen : TableLayoutPanel
@@ -17,14 +20,16 @@ internal sealed class RulesScreen : TableLayoutPanel
     private sealed record Line(AlertRule? Alert, FirewallRule? Rule, string AppliesTo, string Action, string What, string Owner, string? File, string Text)
     {
         public bool On => Alert?.On ?? Rule!.On;
-        public bool Bad => Rule is { Missing: true } or { Duplicate: true } or { Readable: false };
+        public bool Bad => Rule is { Missing: true } or { Duplicate: true } or { Readable: false } || Late;
+        // Its scheduled end did not happen.
+        public bool Late => Rule is { On: true, Until: { } end } && end < DateTimeOffset.UtcNow.AddMinutes(-1);
         public object Id => Alert != null ? Alert.Id : (Rule!.Source, Rule.Id);
     }
 
     internal static readonly string[] Tabs = ["Rules", "New programs", "Usage limits", "Monitoring & response"];
     private static readonly (AlertKind Kind, string Name, string Ask, string Help)[] Kinds = [
-        (AlertKind.Connects, "Program network access", "Program file or full path", "Tells you when this program connects to the network. It blocks nothing."),
-        (AlertKind.Address, "IP address", "IP address or range", "Tells you when the address is contacted. Because this is a high alert, Defender may scan the program (see Monitoring & response)."),
+        (AlertKind.Connects, "Program network access", "Program file or full path", "Alert tells you when it connects. Block and Allow change Windows Firewall and need the full path."),
+        (AlertKind.Address, "IP address", "IP address or range", "An alert is high, so Defender may scan the program. Blocking for every program can break apps that share the address."),
         (AlertKind.Starts, "Program starts", "Program file or full path", "Tells you when this program starts. The monitor does not stop programs from starting."),
         (AlertKind.Resource, "File or registry path", "File, folder or registry key", "Tells you when a program uses this path. It cannot block access.")];
     private static readonly string[] Owners = ["This monitor", "Windows Firewall Control", "Windows and apps", "Organization policy"];
@@ -39,14 +44,14 @@ internal sealed class RulesScreen : TableLayoutPanel
     private readonly Label source = Label("Reading the rules on this PC…", 9.5f), counts = Label("", 9);
     private readonly RoundButton again, badOnly = new("Invalid or duplicate"), create, undo, export;
     private readonly TextBox search = Input("Search rules", "Search rules (! excludes)");
-    private readonly ComboBox kinds = Combo("Rule type", "All types", "Alert", "Block", "Allow", "Turned off"), owners = Combo("Managed by", ["Managed by anyone", .. Owners]);
+    private readonly ComboBox kinds = Combo("Rule type", "All types", "Alert", "Block", "Allow", "Temporary", "Turned off"), owners = Combo("Managed by", ["Managed by anyone", .. Owners]);
     private readonly TableLayoutPanel card;
 
     private readonly TableLayoutPanel form;
-    private readonly Label formTitle = Label("New alert rule", 11, true), formHelp = Label("", 9);
+    private readonly Label formTitle = Label("New rule", 11, true), formHelp = Label("", 9);
     private readonly ComboBox formKind = Combo("Rule for", [.. Kinds.Select(k => k.Name)]);
     private readonly TextBox formTarget = Input("Applies to", ""), formProgram = Input("Only for this program", "Only this program (blank: every program)");
-    private readonly RoundButton formSave;
+    private readonly RoundButton formSave, formBlock, formAllow;
     private AlertRule? editing, deleted;
 
     private readonly ThemedGrid grid = new() { Dock = DockStyle.Fill, VirtualMode = true, ReadOnly = true, AllowUserToAddRows = false,
@@ -119,7 +124,7 @@ internal sealed class RulesScreen : TableLayoutPanel
         filters.Controls.Add(kinds);
         filters.Controls.Add(owners);
         filters.Controls.Add(Side(badOnly));
-        filters.Controls.Add(Side(create = new("New alert rule", () => New(AlertKind.Connects, "", null), ButtonLook.Primary)));
+        filters.Controls.Add(Side(create = new("New rule", () => New(AlertKind.Connects, "", null), ButtonLook.Primary)));
         card.Controls.Add(filters, 0, 1);
 
         form = Theme.Layout([-1], 26, 38, 24, 40);
@@ -139,12 +144,8 @@ internal sealed class RulesScreen : TableLayoutPanel
         form.Controls.Add(formHelp);
         var decide = Flow();
         decide.Controls.Add(formSave = Auto("Add alert", SaveForm, ButtonLook.Primary));
-        foreach (string later in new[] { "Block…", "Allow…" })
-        {
-            var button = Auto(later, () => { }, later == "Block…" ? ButtonLook.Danger : ButtonLook.Normal);
-            button.Enabled = false;
-            decide.Controls.Add(button);
-        }
+        decide.Controls.Add(formBlock = Auto("Block…", () => Firewall(true), ButtonLook.Danger));
+        decide.Controls.Add(formAllow = Auto("Allow…", () => Firewall(false)));
         decide.Controls.Add(Auto("Cancel", CloseForm));
         form.Controls.Add(decide);
         card.Controls.Add(form, 0, 2);
@@ -169,8 +170,8 @@ internal sealed class RulesScreen : TableLayoutPanel
         ThemedGrid.DarkScroll(detail);
         side.Controls.Add(detail, 0, 4);
         var act = Flow();
-        act.Controls.Add(edit = Auto("Edit…", () => { if (shown?.Alert is { } rule) New(rule.Kind, rule.Target, rule.Program, rule); }));
-        act.Controls.Add(flip = Auto("Turn off", () => { if (shown?.Alert is { } rule) { links.Alerts().Replace(rule with { On = !rule.On }); Rebuild(); } }));
+        act.Controls.Add(edit = Auto("Edit…", () => { if (shown?.Alert is { } rule) New(rule.Kind, rule.Target, rule.Program, rule); else if (shown?.Rule is { } stored) links.Actions.Edit(stored); }));
+        act.Controls.Add(flip = Auto("Turn off", () => { if (shown?.Alert is { } rule) { links.Alerts().Replace(rule with { On = !rule.On }); Rebuild(); } else if (shown?.Rule is { } stored) links.Actions.Switch(stored); }));
         act.Controls.Add(remove = Auto("Delete", Delete, ButtonLook.Danger));
         act.Controls.Add(location = Auto("Open location", () => { if (shown?.File is { } file) links.OpenLocation(file); }));
         act.Controls.Add(copy = Auto("Copy details", () => { if (shown != null) Ranking.Copy(title.Text + Environment.NewLine + detail.Text); }));
@@ -189,13 +190,13 @@ internal sealed class RulesScreen : TableLayoutPanel
             links.Alerts().Add(rule);
             Rebuild(rule.Id);
         })) { Visible = false }), 1, 0);
-        var backup = Side(new("Back up and restore…") { Enabled = false });
-        var import = Side(new("Import…") { Enabled = false });
+        var backup = Side(new("Back up and restore…", () => Try(links.Actions.Backups)));
+        var import = Side(new("Import…", () => Try(links.Actions.Import)));
         foot.Controls.Add(backup, 2, 0);
         foot.Controls.Add(import, 3, 0);
         foot.Controls.Add(Side(export = new("Export…", () => Try(Export))), 4, 0);
         card.Controls.Add(foot, 0, 4);
-        var limits = Label("Firewall rules are view-only for now: nothing here changes them. Each alert rule notifies you once per program until you review it. The app comes with no rules of its own.", 9);
+        var limits = Label("Alerts notify you once per program until you review them. Firewall changes need administrator rights and use the group “GPU Process Monitor”. If Windows Firewall Control has Secure Rules on, authorize that group there first, or it may disable or delete them.", 9);
         limits.ForeColor = Soft;
         card.Controls.Add(limits, 0, 5);
 
@@ -276,6 +277,35 @@ internal sealed class RulesScreen : TableLayoutPanel
         foot.Controls.Add(Side(new("Save changes", () => Try(() => { links.SaveOptions(editor.Read()); saved.Text = "Saved"; }), ButtonLook.Primary)));
         content.Controls.Add(foot);
         return content;
+    }
+
+    /// <summary>Reads the rules again and selects one of them.</summary>
+    public async Task Reload(string? select)
+    {
+        while (reading) await Task.Delay(50);
+        await Load(true);
+        if (select == null || IsDisposed) return;
+        shown = all.FirstOrDefault(l => l.Rule is { Source: RuleSource.Local } r && r.Id.Equals(select, StringComparison.OrdinalIgnoreCase)) ?? shown;
+        ClearFilters();
+        Filter();
+    }
+
+    /// <summary>While Windows asks for approval, no second change can start.</summary>
+    public void Busy(string? text)
+    {
+        busy = text != null;
+        if (text != null) source.Text = text;
+        else ShowSource();
+        ShowForm();
+        ShowSide();
+    }
+    private bool busy;
+
+    private void ClearFilters()
+    {
+        search.Text = "";
+        kinds.SelectedIndex = owners.SelectedIndex = 0;
+        badOnly.Active = false;
     }
 
     private async Task Load(bool now)
@@ -366,7 +396,8 @@ internal sealed class RulesScreen : TableLayoutPanel
         string[] terms = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         IEnumerable<Line> found = all.Where(l => terms.All(t => t[0] == '!' ? t.Length == 1 || !l.Text.Contains(t[1..], StringComparison.OrdinalIgnoreCase) :
             l.Text.Contains(t, StringComparison.OrdinalIgnoreCase)));
-        if (kinds.SelectedIndex == 4) found = found.Where(l => !l.On);
+        if (kinds.SelectedIndex == 5) found = found.Where(l => !l.On);
+        else if (kinds.SelectedIndex == 4) found = found.Where(l => l.Rule?.Until != null);
         else if (kinds.SelectedIndex > 0) found = found.Where(l => l.Action == kinds.Text);
         if (owners.SelectedIndex > 0) found = found.Where(l => l.Owner == owners.Text);
         if (badOnly.Active) found = found.Where(l => l.Bad);
@@ -409,7 +440,7 @@ internal sealed class RulesScreen : TableLayoutPanel
         grid.ColumnHeadersDefaultCellStyle = new() { BackColor = Theme.Panel, ForeColor = Soft, SelectionBackColor = Theme.Panel, Font = Face(9) };
         grid.DefaultCellStyle = new() { BackColor = Theme.Panel, ForeColor = Ink, SelectionBackColor = Selected, SelectionForeColor = Ink, Font = Face(9.5f) };
         grid.RowTemplate.Height = 27;
-        foreach (var (text, weight, least) in new[] { ("Applies to", 36, 130), ("Rule", 9, 46), ("What", 23, 96), ("Status", 14, 70), ("Managed by", 23, 96) })
+        foreach (var (text, weight, least) in new[] { ("Applies to", 33, 120), ("Rule", 9, 46), ("What", 21, 90), ("Lasts", 12, 66), ("Status", 13, 68), ("Managed by", 21, 80) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = text, FillWeight = weight, MinimumWidth = least, SortMode = DataGridViewColumnSortMode.Programmatic });
         grid.CellValueNeeded += (_, e) => { if (e.RowIndex < lines.Length) e.Value = Cell(lines[e.RowIndex], e.ColumnIndex); };
         grid.CellFormatting += (_, e) =>
@@ -419,7 +450,7 @@ internal sealed class RulesScreen : TableLayoutPanel
             if (e.ColumnIndex == 0) e.CellStyle.Padding = new(Theme.ShowIcons ? LogicalToDeviceUnits(26) : 0, 0, 0, 0);
             if (!line.On) e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = Soft;
             else if (e.ColumnIndex == 1) e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = line.Action switch { "Alert" => Blue, "Block" => Orange, "Allow" => Mint, _ => Soft };
-            else if (e.ColumnIndex == 3 && (line.Bad || Waiting(line) > 0 || Gap(line) != null)) e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = Orange;
+            else if (e.ColumnIndex == 4 && (line.Bad || Waiting(line) > 0 || Gap(line) != null)) e.CellStyle.ForeColor = e.CellStyle.SelectionForeColor = Orange;
         };
         grid.CellPainting += (_, e) =>
         {
@@ -472,10 +503,17 @@ internal sealed class RulesScreen : TableLayoutPanel
 
     private string Cell(Line line, int column) => column switch
     {
-        0 => line.AppliesTo, 1 => line.Action, 2 => line.What, 4 => line.Owner,
-        _ => line.Rule is { Readable: false } ? "Not readable" : !line.On ? "Off" : line.Rule is { Missing: true } ? "Invalid" : line.Rule is { Duplicate: true } ? "Duplicate" :
+        0 => line.AppliesTo, 1 => line.Action, 2 => line.What, 3 => Lasts(line.Rule?.Until), 5 => line.Owner,
+        _ => line.Late ? "Not ended" : line.Rule is { Readable: false } ? "Not readable" : !line.On ? "Off" : line.Rule is { Missing: true } ? "Invalid" : line.Rule is { Duplicate: true } ? "Duplicate" :
             Waiting(line) is > 0 and var n ? $"{n:N0} new" : Gap(line) ?? "On"
     };
+
+    internal static string Lasts(DateTimeOffset? until)
+    {
+        if (until is not { } end) return "Always";
+        var left = end - DateTimeOffset.UtcNow;
+        return left <= TimeSpan.Zero ? "Ending" : left.TotalMinutes < 100 ? $"{Math.Ceiling(left.TotalMinutes):N0} min left" : $"{Math.Ceiling(left.TotalHours):N0} h left";
+    }
 
     private static string Say(FirewallRule r)
     {
@@ -517,9 +555,11 @@ internal sealed class RulesScreen : TableLayoutPanel
                 "Needs administrator" => "Windows reports file and registry use only with administrator access, so this rule cannot alert you now.",
                 _ => line.Alert.Kind == AlertKind.Starts ? "Programs that run for less than a moment can be missed with standard access." : "Created in this monitor. It is not a firewall rule."
             }
+            : line.Late ? "This timed rule should have ended. Its scheduled task did not run. You can delete it here."
             : line.Rule is { Missing: true } ? "The program file no longer exists, so this rule does nothing now."
             : line.Rule is { Duplicate: true } ? "Another rule that is on does exactly the same thing."
-            : line.Rule!.Owner == RuleOwner.Policy ? "Set by an organization policy, so it can only be viewed." : "Not created by this monitor. View-only for now.";
+            : line.Rule!.Owner == RuleOwner.Policy ? "Set by an organization policy, so it can only be viewed." : line.Rule.Owner == RuleOwner.Monitor ? "Created by this monitor." + (line.Rule.Until is { } end ? $" Ends {end.LocalDateTime:g}." : "")
+            : "Not created by this monitor. Changing it asks you first and saves a backup.";
         Set(note, about);
         note.ForeColor = line.Bad || gap != null ? Orange : Soft;
         hints.SetToolTip(note, about);
@@ -528,8 +568,8 @@ internal sealed class RulesScreen : TableLayoutPanel
         review.Visible = news > 0;
         Set(review, $"Review {news:N0} new");
         Set(detail, line.Alert != null ? Details(line.Alert) : Details(line.Rule!));
-        bool mine = line.Alert != null;
-        edit.Enabled = flip.Enabled = remove.Enabled = mine;
+        edit.Enabled = flip.Enabled = remove.Enabled = line.Alert != null || !busy && line.Rule is { Readable: true, Source: RuleSource.Local };
+        Set(remove, line.Rule is { Owner: RuleOwner.Monitor, Action: "Block" } ? "Unblock" : "Delete");
         Set(flip, line.On ? "Turn off" : "Turn on");
         location.Enabled = line.File != null && line.Rule is not { Missing: true };
     }
@@ -572,7 +612,7 @@ internal sealed class RulesScreen : TableLayoutPanel
     {
         ShowTab("Rules");
         editing = edit;
-        formTitle.Text = edit == null ? "New alert rule" : "Edit alert rule";
+        formTitle.Text = edit == null ? "New rule" : "Edit alert rule";
         formSave.Text = edit == null ? "Add alert" : "Save alert";
         formTarget.Text = target;
         formProgram.Text = program ?? "";
@@ -597,6 +637,10 @@ internal sealed class RulesScreen : TableLayoutPanel
         formHelp.ForeColor = problem == null ? Soft : Orange;
         hints.SetToolTip(formHelp, formHelp.Text);
         formSave.Enabled = !empty && problem == null;
+        // The firewall needs the exact file, not only a name.
+        bool usable = formSave.Enabled && !busy && editing == null && (kind == AlertKind.Address || kind == AlertKind.Connects && Path.IsPathFullyQualified(formTarget.Text.Trim().Trim('"')));
+        formBlock.Enabled = formAllow.Enabled = usable;
+        formBlock.Visible = formAllow.Visible = kind is AlertKind.Address or AlertKind.Connects && editing == null;
     }
 
     private void SaveForm()
@@ -613,14 +657,19 @@ internal sealed class RulesScreen : TableLayoutPanel
         else rule = file.Add(rule);
         CloseForm();
         // The new rule must be visible, whatever was filtered.
-        search.Text = "";
-        kinds.SelectedIndex = owners.SelectedIndex = 0;
-        badOnly.Active = false;
+        ClearFilters();
         Rebuild(rule.Id);
         grid.Focus();
     }
 
-    private void CloseForm()
+    private void Firewall(bool block)
+    {
+        var kind = Kinds[formKind.SelectedIndex].Kind;
+        if (AlertRule.Create(kind, formTarget.Text, formProgram.Text, out string? problem) is not { } rule) { formHelp.Text = problem; return; }
+        links.Actions.Add(block, kind == AlertKind.Address ? rule.Program : rule.Target, kind == AlertKind.Address ? rule.Target : null);
+    }
+
+    public void CloseForm()
     {
         editing = null;
         form.Visible = false;
@@ -629,6 +678,7 @@ internal sealed class RulesScreen : TableLayoutPanel
 
     private void Delete()
     {
+        if (shown?.Rule is { } stored) { links.Actions.Delete(stored); return; }
         if (shown?.Alert is not { } rule) return;
         if (editing?.Id == rule.Id) CloseForm();
         links.Alerts().Remove(rule.Id);
@@ -652,8 +702,10 @@ internal sealed class RulesScreen : TableLayoutPanel
 
     private void Export()
     {
-        using var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = $"rules-{DateTime.Now:yyyyMMdd-HHmmss}", AddExtension = true };
-        if (dialog.ShowDialog(FindForm()) == DialogResult.OK) File.WriteAllText(dialog.FileName, Csv(), new UTF8Encoding(true));
+        using var dialog = new SaveFileDialog { Filter = "List shown now (*.csv)|*.csv|Rules of this monitor, for import (*.json)|*.json", FileName = $"rules-{DateTime.Now:yyyyMMdd-HHmmss}", AddExtension = true };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        if (dialog.FilterIndex == 2) File.WriteAllText(dialog.FileName, RuleExchange.Write(links.Alerts().Rules, state?.Rules ?? []));
+        else File.WriteAllText(dialog.FileName, Csv(), new UTF8Encoding(true));
     }
 
     /// <summary>The rules shown now, in the order shown now.</summary>
@@ -664,7 +716,7 @@ internal sealed class RulesScreen : TableLayoutPanel
         {
             var r = l.Rule;
             static string? List(IEnumerable<string>? items) => items == null ? null : string.Join("; ", items);
-            text.AppendLine(string.Join(",", new[] { l.AppliesTo, l.Action, l.What, Cell(l, 3), l.Owner, r?.Name ?? l.Alert!.Reason, r != null ? r.File ?? r.Program : l.File ?? l.Alert!.Program,
+            text.AppendLine(string.Join(",", new[] { l.AppliesTo, l.Action, l.What, Cell(l, 4), l.Owner, r?.Name ?? l.Alert!.Reason, r != null ? r.File ?? r.Program : l.File ?? l.Alert!.Program,
                 r?.Service, r?.Package, r?.Protocol, List(r?.LocalPorts), List(r?.RemotePorts), List(r?.LocalAddresses), List(r?.RemoteAddresses), List(r?.Profiles), List(r?.Other),
                 r?.Group, r?.Description, r?.Id ?? l.Alert!.Id.ToString() }.Select(BehaviorRules.CsvCell)));
         }

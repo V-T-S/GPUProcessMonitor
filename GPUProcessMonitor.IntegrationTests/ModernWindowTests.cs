@@ -44,7 +44,20 @@ public class ModernWindowTests
             { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new(-15000, -15000) };
         // The rules of this PC must not decide a test.
         typeof(Dashboard).GetField("readFirewall", Hidden)!.SetValue(form, (Func<FirewallState>)Firewall);
+        // No test window can ever reach the real firewall.
+        Use(form, new FakeFirewall());
         return form;
+    }
+
+    private static void Use(Dashboard form, FakeFirewall fake, FirewallBackups? backups = null)
+    {
+        typeof(Dashboard).GetField("storedRules", Hidden)!.SetValue(form, (Func<Dictionary<string, string>>)fake.Rules);
+        typeof(Dashboard).GetField("sendAdmin", Hidden)!.SetValue(form, (Func<AdminRequest, Task<AdminResult>>)(request =>
+            Task.FromResult(backups == null || request.Action is AdminAction.Install or AdminAction.Uninstall ? new AdminResult(false, "Not in tests") : new AdminWork(fake, backups).Change(request))));
+        if (backups == null) return;
+        typeof(Dashboard).GetField("backups", Hidden)!.SetValue(form, backups);
+        typeof(Dashboard).GetField("readFirewall", Hidden)!.SetValue(form, (Func<FirewallState>)(() =>
+            new(FirewallRule.MarkDuplicates([.. fake.Stored.Select(r => FirewallReader.Describe(r.Key, r.Value))]), DateTimeOffset.Now, true, true)));
     }
 
     private static FirewallState Firewall()
@@ -354,14 +367,14 @@ public class ModernWindowTests
             await Until(() => Tree(form).OfType<DataGridView>().Any(g => g.Visible && g.ColumnCount == 4 && g.RowCount > 0), "ping reply");
             Press(form, "Back to Connections").PerformClick();
             Assert.Empty(form.OwnedForms);
-            Assert.False(Press(form, "Block this IP…").Enabled);
+            Assert.True(Press(form, "Block this IP…").Enabled);
         });
     }
 
     private static Control Find(Control form, string name) => Tree(form).Single(c => c.Visible && c.AccessibleName == name);
 
     [Fact]
-    public async Task RulesAreListedFilteredAndViewOnly() => await Run(() => Window(Usual), async form =>
+    public async Task RulesAreListedAndFiltered() => await Run(() => Window(Usual), async form =>
     {
         Press(form, "Rules").PerformClick();
         var list = Named(form, "Rules list");
@@ -371,25 +384,26 @@ public class ModernWindowTests
         Pick("notepad.exe");
         Assert.Equal("Stops this program from connecting out. Only under the conditions below.", Tree(Find(form, "Selected rule")).OfType<Label>().ElementAt(1).Text);
         Assert.Contains("Ports on the other side: 443", Find(form, "Rule details").Text);
-        // Nothing on this screen can change a firewall rule yet.
-        foreach (string name in new[] { "Edit…", "Turn off", "Delete", "Back up and restore…", "Import…" }) Assert.False(Press(form, name).Enabled, name);
+        foreach (string name in new[] { "Edit…", "Turn off", "Delete", "Back up and restore…", "Import…" }) Assert.True(Press(form, name).Enabled, name);
         Assert.True(Press(form, "Open location").Enabled);
 
         Press(form, "Invalid or duplicate (3)").PerformClick();
-        Assert.Equal(["Duplicate", "Duplicate", "Invalid"], Column(list, 3).Order());
+        Assert.Equal(["Duplicate", "Duplicate", "Invalid"], Column(list, 4).Order());
         Press(form, "Invalid or duplicate (3)").PerformClick();
         var search = Find(form, "Search rules");
         search.Text = "fixture !zz !twin";
         Assert.Equal(["company.exe", "gone.exe"], Column(list, 0).Order());
         ((ComboBox)Find(form, "Managed by")).SelectedItem = "Organization policy";
         Assert.Equal(["company.exe"], Column(list, 0));
+        // A rule of the organization is view-only.
+        foreach (string name in new[] { "Edit…", "Turn off", "Delete" }) Assert.False(Press(form, name).Enabled, name);
         search.Text = "";
         ((ComboBox)Find(form, "Managed by")).SelectedIndex = 0;
         ((ComboBox)Find(form, "Rule type")).SelectedItem = "Block";
         Assert.Equal(["company.exe", "notepad.exe"], Column(list, 0));
         ((ComboBox)Find(form, "Rule type")).SelectedItem = "Turned off";
         Assert.Equal(["Core networking"], Column(list, 0));
-        Assert.Equal("Off", list[3, 0].Value);
+        Assert.Equal("Off", list[4, 0].Value);
         search.Text = "nothing like this";
         Assert.Contains(Tree(form), c => c.Visible && c.Text == "No rules match these filters.");
         Assert.False(Find(form, "Rules").Controls.Count == 0 || Press(form, "Export…").Enabled);
@@ -420,7 +434,7 @@ public class ModernWindowTests
         Assert.Equal("8.8.8.8", Find(form, "Applies to").Text);
         Assert.NotEqual("", Find(form, "Only for this program").Text);
         Find(form, "Only for this program").Text = Notepad;
-        Assert.False(Press(form, "Block…").Enabled);
+        Assert.True(Press(form, "Block…").Enabled);
         Press(form, "Add alert").PerformClick();
         Assert.Equal((AlertKind.Address, "8.8.8.8", Notepad), (file.Rules[1].Kind, file.Rules[1].Target, file.Rules[1].Program));
         var list = Named(form, "Rules list");
@@ -429,17 +443,17 @@ public class ModernWindowTests
 
         // The connection of the running program raises the alert.
         await Until(() => Tree(form).Any(c => c.Visible && c.Text == "Review 1 new"), "new alert");
-        Assert.Equal("1 new", list.CurrentRow.Cells[3].Value);
+        Assert.Equal("1 new", list.CurrentRow.Cells[4].Value);
         Press(form, "Review 1 new").PerformClick();
         Assert.Equal("Activity & evidence", Screen(form).AccessibleName);
         Assert.Equal(["editor.exe"], Column(Named(form, "Events"), 1));
         Press(form, "Mark reviewed").PerformClick();
         Press(form, "Rules").PerformClick();
-        await Until(() => Equals(list.CurrentRow!.Cells[3].Value, "On"), "reviewed");
+        await Until(() => Equals(list.CurrentRow!.Cells[4].Value, "On"), "reviewed");
 
         Press(form, "Turn off").PerformClick();
         Assert.False(file.Rules[1].On);
-        Assert.Equal("Off", list.CurrentRow!.Cells[3].Value);
+        Assert.Equal("Off", list.CurrentRow!.Cells[4].Value);
         Press(form, "Edit…").PerformClick();
         Find(form, "Applies to").Text = "not an address";
         Assert.False(Press(form, "Save alert").Enabled);
@@ -453,11 +467,11 @@ public class ModernWindowTests
         Assert.False(file.Rules[1].On);
 
         // File and registry use cannot be seen without administrator access, and the rule says so.
-        Press(form, "New alert rule").PerformClick();
+        Press(form, "New rule").PerformClick();
         ((ComboBox)Find(form, "Rule for")).SelectedItem = "File or registry path";
         Find(form, "Applies to").Text = @"C:\Fixture\Private";
         Press(form, "Add alert").PerformClick();
-        Assert.Equal("Needs administrator", list.CurrentRow!.Cells[3].Value);
+        Assert.Equal("Needs administrator", list.CurrentRow!.Cells[4].Value);
     });
 
     [Fact]
@@ -478,17 +492,121 @@ public class ModernWindowTests
     });
 
     [Fact]
-    public async Task SuggestionsAndBlockingStayWithinThisStage() => await Run(() => Window(Usual), async form =>
+    public async Task SuggestionsOfferBlockingOnlyWithAKnownFile() => await Run(() => Window(Usual), async form =>
     {
         await Until(() => Tree(form).Any(c => c.Text == "Suggested actions (1)"), "suggestion");
         Assert.Contains(Tree(form), c => c.Text.Contains("Miner-like executable name"));
         Select(Grid(form), "editor.exe");
         var planned = Tree(form).OfType<Button>().Where(b => b.Visible && b.Text is "Block network…").ToArray();
         Assert.Equal(2, planned.Length);
-        Assert.All(planned, b => Assert.False(b.Enabled));
+        Assert.All(planned, b => Assert.True(b.Enabled));
         Assert.True(Press(form, "Copy path").Enabled);
         Select(Grid(form), "plain.exe");
         await Until(() => !Press(form, "Copy path").Enabled, "no path");
+        Assert.Contains(Tree(form).OfType<Button>(), b => b.Visible && b.Text == "Block network…" && !b.Enabled);
+    });
+
+    private static Task Confirm(Dashboard form, Action<Form> act)
+    {
+        var finished = new TaskCompletionSource();
+        form.BeginInvoke(async () =>
+        {
+            try
+            {
+                await Until(() => form.OwnedForms.Any(f => f.Text == "Confirm"), "confirmation");
+                var dialog = form.OwnedForms.Single(f => f.Text == "Confirm");
+                try { act(dialog); }
+                finally { if (dialog.Visible) dialog.Close(); }
+                finished.SetResult();
+            }
+            catch (Exception e) { finished.SetException(e); }
+        });
+        return finished.Task;
+    }
+
+    private static void Tick(Form dialog) => Tree(dialog).OfType<CheckBox>().Single(c => c.Text.StartsWith("I understand")).Checked = true;
+
+    [Fact]
+    public async Task BlockingAsksForTheTimeAndCanBeUndone()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "gpm-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await Run(() => Window(Usual), async form =>
+            {
+                var fake = new FakeFirewall();
+                fake.Stored["foreign"] = @"v2.33|Action=Allow|Active=TRUE|Dir=Out|App=C:\Fixture\a.exe|Name=Foreign|EmbedCtxt=Windows Firewall Control|";
+                Use(form, fake, new(folder));
+                Select(Grid(form), "editor.exe");
+                Button Block() => Tree(form).OfType<Button>().Last(b => b.Visible && b.Enabled && b.Text == "Block network…");
+                var asked = Confirm(form, dialog => Press(dialog, "Cancel").PerformClick());
+                Block().PerformClick();
+                await asked;
+                Assert.Single(fake.Stored);
+
+                asked = Confirm(form, dialog =>
+                {
+                    var go = Press(dialog, "Block network");
+                    var time = (ComboBox)Find(dialog, "Duration");
+                    Assert.Equal(0, time.SelectedIndex);
+                    Tick(dialog);
+                    Assert.False(go.Enabled);
+                    time.SelectedItem = "10 minutes";
+                    Assert.True(go.Enabled);
+                    if (Environment.GetEnvironmentVariable("GPU_MODERN_CAPTURE") is { } shots)
+                    {
+                        using var image = new Bitmap(dialog.Width, dialog.Height);
+                        dialog.DrawToBitmap(image, new(Point.Empty, dialog.Size));
+                        image.Save(Path.Combine(shots, "block-dialog.png"));
+                    }
+                    go.PerformClick();
+                });
+                Block().PerformClick();
+                await asked;
+                var list = Named(form, "Rules list");
+                await Until(() => fake.Stored.Count == 2 && list.CurrentRow != null && Equals(list.CurrentRow.Cells[1].Value, "Block"), "blocked");
+                Assert.Equal("Rules", Screen(form).AccessibleName);
+                Assert.Equal("10 min left", list.CurrentRow!.Cells[3].Value);
+                Assert.Single(fake.Tasks);
+
+                // An own rule is undone with one click.
+                Press(form, "Unblock").PerformClick();
+                await Until(() => fake.Stored.Count == 1 && fake.Tasks.Count == 0, "unblocked");
+
+                // A rule of another program asks first and leaves a backup.
+                await Until(() => list.Rows.Cast<DataGridViewRow>().Any(r => Equals(r.Cells[0].Value, "a.exe")), "foreign rule");
+                list.CurrentCell = list.Rows.Cast<DataGridViewRow>().First(r => Equals(r.Cells[0].Value, "a.exe")).Cells[0];
+                asked = Confirm(form, dialog => { Assert.Contains(Tree(dialog), c => c.Text.Contains("may change it back")); Tick(dialog); Press(dialog, "Turn off").PerformClick(); });
+                Press(form, "Turn off").PerformClick();
+                await asked;
+                await Until(() => fake.Stored["foreign"].Contains("Active=FALSE"), "turned off");
+                Assert.Single(new FirewallBackups(folder).List());
+
+                Press(form, "Back up and restore…").PerformClick();
+                await Until(() => Tree(form).OfType<Button>().Any(b => b.Visible && b.Enabled && b.Text == "Restore…"), "backups");
+                Assert.Equal("0 come back, 1 change back, 0 newer", Named(form, "Backups")[3, 0].Value);
+                asked = Confirm(form, dialog => { Tick(dialog); Press(dialog, "Restore").PerformClick(); });
+                Press(form, "Restore…").PerformClick();
+                await asked;
+                await Until(() => fake.Stored["foreign"].Contains("Active=TRUE"), "restored");
+            });
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public async Task BlockingAnAddressDefaultsToThatProgram() => await Run(() => Window(Usual), async form =>
+    {
+        Press(form, "Connections").PerformClick();
+        await Until(() => Press(form, "Block this IP…").Enabled, "chosen connection");
+        var asked = Confirm(form, dialog =>
+        {
+            Assert.Equal("Only notepad.exe", ((ComboBox)Find(dialog, "Applies to")).Text);
+            Assert.False(Press(dialog, "Block IP").Enabled);
+            Press(dialog, "Cancel").PerformClick();
+        });
+        Press(form, "Block this IP…").PerformClick();
+        await asked;
     });
 
     [Fact]
@@ -515,7 +633,7 @@ public class ModernWindowTests
                             Assert.Contains(Tree(dialog), c => c.Text.StartsWith("What can go wrong:"));
                             if (accept)
                             {
-                                Tree(dialog).OfType<CheckBox>().Single().Checked = true;
+                                Tree(dialog).OfType<CheckBox>().Single(c => c.Text.StartsWith("I understand")).Checked = true;
                                 Assert.True(go.Enabled);
                                 go.PerformClick();
                             }
@@ -662,7 +780,7 @@ public class ModernWindowTests
         await Task.Delay(1300);
         Assert.Equal(1, list.CurrentCell!.RowIndex);
         Assert.Contains(Tree(map), c => c.Text == "Possible DNS name: one.one");
-        Assert.False(Press(map, "Block this IP…").Enabled);
+        Assert.True(Press(map, "Block this IP…").Enabled);
         foreach (string name in new[] { "Trace route", "Ping", "Copy IP", "Alert on this IP" }) Assert.True(Press(map, name).Enabled);
         Press(map, "Activity").PerformClick();
         Assert.Equal("Activity & evidence", Screen(form).AccessibleName);
@@ -877,7 +995,7 @@ public class ModernWindowTests
                             foreach (string tab in new[] { "New programs", "Usage limits", "Monitoring & response", "Rules" })
                             {
                                 Tree(form).OfType<Button>().Single(b => b.AccessibleName == tab + " tab").PerformClick();
-                                if (tab == "Rules") Press(form, "New alert rule").PerformClick();
+                                if (tab == "Rules") Press(form, "New rule").PerformClick();
                                 foreach (var button in Tree(form).OfType<Button>().Where(b => b.Visible))
                                     Assert.True(button.Width >= button.GetPreferredSize(Size.Empty).Width - 14 && button.Right <= button.Parent!.ClientSize.Width + 1 &&
                                         (button.Bottom <= button.Parent.ClientSize.Height + 1 || button.Parent is ScrollableControl { AutoScroll: true }), $"{tab} {size}: {button.Text} is cut off");

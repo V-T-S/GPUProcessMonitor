@@ -83,8 +83,10 @@ public static class ProcessActions
             {
                 if (!visited.Add(id)) continue;
                 var h = Acquire(id, 1, out long created);
+                // Older than its supposed parent: Windows reused the parent's number, so this is no child and stays untouched.
+                if (created < parent.CreatedFileTime) { h.Dispose(); continue; }
                 handles.Add(h);
-                if (created < parent.CreatedFileTime || created > before)
+                if (created > before)
                     throw new InvalidOperationException("Process tree changed. Refresh and try again.");
                 queue.Enqueue(new(id, created));
             }

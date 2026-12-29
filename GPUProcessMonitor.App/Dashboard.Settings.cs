@@ -52,6 +52,8 @@ public sealed partial class Dashboard
         record.SetFlowBreak(mapSwitch, true);
         record.Controls.Add(new RoundButton("Open network logs", OpenLogs) { AutoSize = true });
         var app = Section("App");
+        if (!Installation.RunsFromTarget) app.Controls.Add(new RoundButton(Installation.Installed ? "Replace the installed copy…" : "Install in Program Files…", InstallApp) { AutoSize = true });
+        else app.Controls.Add(new RoundButton("Uninstall…", () => { if (AskUninstall() == 0) Close(); }) { AutoSize = true });
         app.Controls.Add(new RoundButton("Install from a ZIP…", () => InstallPackage(this)) { AutoSize = true });
         app.Controls.Add(new RoundButton("Counter diagnostics", ShowDiagnostics) { AutoSize = true });
         iconSwitch.CheckedChanged += (_, _) => { if (Save(preferences with { ShowIcons = iconSwitch.Checked })) ApplyIcons(); };

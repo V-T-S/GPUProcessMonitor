@@ -131,19 +131,30 @@ public sealed partial class Dashboard
     private async void Change(GpuProcess p, ProcessPriorityClass? priority, bool tree)
     {
         var key = p.Info.Key;
+        if (!priority.HasValue && RuleGuard.Critical(p.Info.Path))
+        {
+            ShowError(new InvalidOperationException($"Windows or its protection needs {p.Info.Name}, so it cannot be ended here."));
+            return;
+        }
         string question = priority.HasValue ? $"Set priority to {priority}? This may affect system responsiveness." :
             tree ? "End this process AND its descendant processes? Unsaved work in all of them may be lost. New children may survive." :
             "End this process? Unsaved work may be lost.";
         if (modern)
         {
+            bool watch = false;
+            bool EndIt(string title, string risk, string action)
+            {
+                var choice = ConfirmDialog.Decide(this, title, risk, "This cannot be undone.", action, new(Option: "Alert me if this program starts again"));
+                watch = choice?.Option == true;
+                return choice != null;
+            }
             bool agreed = priority.HasValue
                 ? ConfirmDialog.Ask(this, $"Set {p.Info.Name} to {priority} priority?", "A high priority can make other programs slow or unresponsive. A low one can make this program slow.",
                     "Undo by setting the priority back to Normal.", "Set priority")
-                : tree ? ConfirmDialog.Ask(this, $"End {p.Info.Name} and its child processes?", "Unsaved work in all of them is lost, which may include programs you did not expect. New children may survive.",
-                    "This cannot be undone.", "End tree")
-                : ConfirmDialog.Ask(this, $"End {p.Info.Name} now?", "Unsaved work in it is lost. Ending a Windows or driver helper can freeze the display or other apps. It may simply start again.",
-                    "This cannot be undone.", "End process");
+                : tree ? EndIt($"End {p.Info.Name} and its child processes?", "Unsaved work in all of them is lost, which may include programs you did not expect. New children may survive.", "End tree")
+                : EndIt($"End {p.Info.Name} now?", "Unsaved work in it is lost. Ending a Windows or driver helper can freeze the display or other apps. It may simply start again.", "End process");
             if (!agreed) return;
+            if (watch) AlertOnStart(p.Info.Name, p.Info.Path);
         }
         else if (MessageBox.Show(this, $"{p.Info.Name}   (PID {key.Pid})\n{p.Info.Path}\n\n{question}",
             "Confirm process action", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,

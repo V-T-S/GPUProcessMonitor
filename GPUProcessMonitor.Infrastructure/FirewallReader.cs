@@ -11,8 +11,8 @@ public sealed record FirewallState(FirewallRule[] Rules, DateTimeOffset Time, bo
 /// <summary>Reads the stored Windows Firewall rules. Keys are opened for reading only, and no administrator access is needed.</summary>
 public static class FirewallReader
 {
-    private const string Local = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy",
-        Policy = @"SOFTWARE\Policies\Microsoft\WindowsFirewall";
+    internal const string Local = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy",
+        LocalRules = Local + @"\FirewallRules", Policy = @"SOFTWARE\Policies\Microsoft\WindowsFirewall";
     private static readonly ConcurrentDictionary<string, string> names = new();
 
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
@@ -59,6 +59,14 @@ public static class FirewallReader
             }
         using var control = machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\wfcs");
         return new(FirewallRule.MarkDuplicates(rules), DateTimeOffset.Now, control != null, blocked);
+    }
+
+    /// <summary>One local rule, with its names and program file resolved.</summary>
+    public static FirewallRule Describe(string id, string raw)
+    {
+        var rule = FirewallRule.Parse(id, raw);
+        var found = rule.Program is { } program ? Locate(program) : default;
+        return rule with { File = found.File, Missing = found.Missing, Name = Text(rule.Name), Description = Text(rule.Description), Group = Text(rule.Group) };
     }
 
     private static string Text(string stored)

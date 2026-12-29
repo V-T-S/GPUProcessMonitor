@@ -14,7 +14,9 @@ internal static class Program
             try { Console.WriteLine(LightScan.Run().GetAwaiter().GetResult()); return 0; }
             catch(Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
         }
+        if (args is [AdminClient.Switch, var pipe, var hash]) return Environment.IsPrivilegedProcess ? AdminClient.Serve(pipe, hash) : 2;
         ApplicationConfiguration.Initialize();
+        if (args is ["--uninstall"]) return Dashboard.AskUninstall();
         bool checkNetwork = args.FirstOrDefault() == "--check-network";
         if (checkNetwork || args.FirstOrDefault() == "--check-window")
         {

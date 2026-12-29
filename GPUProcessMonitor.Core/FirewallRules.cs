@@ -35,6 +35,8 @@ public sealed record FirewallRule(string Id, RuleSource Source, string Raw)
     public ImmutableArray<string> Other { get; init; } = [];
     public bool Readable { get; init; }
     public bool Missing { get; init; }
+    /// <summary>When a timed rule of this monitor ends. Other rules have no end time.</summary>
+    public DateTimeOffset? Until { get; init; }
     public bool Duplicate { get; init; }
 
     public RuleOwner Owner => Source == RuleSource.Policy ? RuleOwner.Policy : Group == OwnGroup ? RuleOwner.Monitor :
@@ -56,6 +58,8 @@ public sealed record FirewallRule(string Id, RuleSource Source, string Raw)
             Name = One("Name") ?? id,
             Description = One("Desc") ?? "",
             Group = One("EmbedCtxt") ?? "",
+            Until = One("EmbedCtxt") == OwnGroup && One("Desc") is { } note && note.IndexOf("[until=", StringComparison.Ordinal) is >= 0 and var at &&
+                DateTimeOffset.TryParse(note[(at + 7)..].Split(']')[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var end) ? end : null,
             Incoming = string.Equals(One("Dir"), "In", StringComparison.OrdinalIgnoreCase),
             Action = action ?? "Unknown",
             On = string.Equals(One("Active"), "TRUE", StringComparison.OrdinalIgnoreCase),

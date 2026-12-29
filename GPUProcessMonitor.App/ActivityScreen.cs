@@ -7,7 +7,7 @@ namespace GPUProcessMonitor.App;
 // What the screen needs from the window around it.
 internal sealed record ActivityLinks(Func<BehaviorMonitor?> Monitor, AlertReviews Reviews, Func<ProcessKey, Entry?> Find,
     Func<Snapshot?> Sample, Func<string?, Bitmap?> Icon, Action<string> Connections, Action<Entry> End, Action<string> OpenLocation,
-    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error, Action ScopeChanged);
+    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error, Action ScopeChanged, Action<Entry> Block);
 
 // Activity & evidence: the process, its events, and the evidence beside them.
 internal sealed class ActivityScreen : TableLayoutPanel
@@ -23,7 +23,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
     private readonly IconBox icon;
     private readonly Label title = Label("", 12, true), identity = Label("", 9), waiting = Label("", 9.5f, true);
     private readonly Label[] facts = [.. Enumerable.Range(0, 6).Select(_ => Label("", 9.5f))];
-    private readonly RoundButton memory, location, end;
+    private readonly RoundButton memory, location, end, block;
 
     private readonly ComboBox scopes = Combo("Process", "All processes"), categories = Combo("Category",
         ["All categories", .. ActivityTools.Categories.Select(c => c.Name)]);
@@ -107,7 +107,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
         location = Act("Open location", () => { if (Program()?.Path is { } path) links.OpenLocation(path); });
         Act("Scan with Defender", () => { }).Enabled = false;
         end = Act("End process…", () => { if (Program() is { } found) links.End(found); }, ButtonLook.Danger);
-        Act("Block network…", () => { }, ButtonLook.Danger).Enabled = false;
+        block = Act("Block network…", () => { if (Program() is { } found) links.Block(found); }, ButtonLook.Danger);
         summary.Controls.Add(actions, 0, 2);
         summary.Visible = false;
         Controls.Add(summary, 0, 1);
@@ -618,6 +618,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
         memory.Enabled = key.Verified && found != null;
         location.Enabled = found?.Path != null;
         end.Enabled = found != null && ProcessActions.Allowed(key);
+        block.Enabled = Dashboard.Blockable(found?.Path);
     }
 
     private void ShowIgnored()

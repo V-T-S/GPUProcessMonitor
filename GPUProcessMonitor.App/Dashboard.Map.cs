@@ -94,7 +94,7 @@ public sealed partial class Dashboard
         bool opening = !mapOpen;
         if (trafficMap == null)
         {
-            trafficMap = new TrafficMap(archive, true, new(CloseMap, key => OpenBehavior(key), ip => ShowPing(ip, false), MapAlerts, AlertAddress))
+            trafficMap = new TrafficMap(archive, true, new(CloseMap, key => OpenBehavior(key), ip => ShowPing(ip, false), MapAlerts, AlertAddress, BlockAddress))
                 { TopLevel = false, FormBorderStyle = FormBorderStyle.None, MinimumSize = Size.Empty, ShowInTaskbar = false, Visible = false };
             stageBody.Controls.Add(trafficMap);
             if (mapView != null) trafficMap.RestoreView(mapView);

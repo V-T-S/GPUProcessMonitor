@@ -15,7 +15,8 @@ public sealed partial class Dashboard
     private Control BuildRules() => rulesScreen = new(new(() => alertRules, () => behavior, reviews, () => readFirewall(), table.IconFor,
         reason => { ShowScreen("Activity & evidence"); activityScreen!.ShowAlerts(reason); },
         file => OpenLocation(new GpuProcess(new(default, "", file), null, null, [])), UsageLimits,
-        () => behavior?.Options ?? preferences.Behavior ?? new(), SaveMonitoring, ShowError));
+        () => behavior?.Options ?? preferences.Behavior ?? new(), SaveMonitoring, ShowError,
+        new(ChangeFromForm, SwitchRule, DeleteRule, EditRule, BackupPage, ImportRules)));
 
     private void LoadAlertRules()
     {

@@ -128,7 +128,8 @@ public sealed partial class Dashboard
         WithIp("Trace on 3D globe", TraceOnGlobe);
         var copy = Add("Copy remote IPs", () => Ranking.Copy(string.Join(Environment.NewLine, view.Rows.Select(r => r.Ip).Distinct())));
         WithIp("Alert on this IP", ip => AlertAddress(ip, view.Chosen!.Key, view.Chosen.Name));
-        Add("Block this IP…", () => { }, ButtonLook.Danger).Enabled = false;
+        WithIp("Block this IP…", ip => BlockAddress(ip, view.Chosen!.Key, view.Chosen.Name));
+        needIp[^1].Look = ButtonLook.Danger;
         card.Controls.Add(actions);
         page.Controls.Add(card, 0, 2);
         view.Changed += () =>

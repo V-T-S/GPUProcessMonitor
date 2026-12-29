@@ -18,7 +18,8 @@ public sealed partial class Dashboard
     private ActivityScreen BuildActivity() => activityScreen = new(new(() => behavior, reviews, EntryFor, () => lastSample, table.IconFor, ShowPeers,
         entry => Change(new GpuProcess(new(entry.Key, entry.Name, entry.Path), null, null, []), null, false),
         path => OpenLocation(new GpuProcess(new(default, "", path), null, null, [])),
-        OpenPage, MonitoringSettings, () => ShowScreen("Monitor"), ShowError, FollowMap));
+        OpenPage, MonitoringSettings, () => ShowScreen("Monitor"), ShowError, FollowMap,
+        entry => BlockNetwork(entry.Name, entry.Path)));
 
     private Entry? EntryFor(ProcessKey key)
     {

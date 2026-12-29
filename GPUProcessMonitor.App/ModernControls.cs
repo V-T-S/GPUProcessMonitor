@@ -162,7 +162,15 @@ internal sealed class IconBox : Control
 // The one prompt for anything that can lose work or break a program.
 internal sealed class ConfirmDialog : Form
 {
-    private ConfirmDialog(string title, string risk, string undo, string action)
+    internal sealed record Ways(bool Timed = false, string? OnlyProgram = null, bool AskScope = false, string? Option = null, bool OptionOn = true);
+    /// <param name="Lasts">Null: until the user removes it.</param>
+    internal sealed record Decision(TimeSpan? Lasts, bool EveryProgram, bool Option);
+    private static readonly (string Text, TimeSpan? Lasts)[] Times = [("Choose how long…", null), ("10 minutes", TimeSpan.FromMinutes(10)), ("1 hour", TimeSpan.FromHours(1)),
+        ("24 hours", TimeSpan.FromHours(24)), ("Until I remove it", null)];
+    private readonly ComboBox? time, scope;
+    private readonly CheckBox? option;
+
+    private ConfirmDialog(string title, string risk, string undo, string action, Ways ways)
     {
         Text = "Confirm";
         StartPosition = FormStartPosition.CenterParent;
@@ -173,40 +181,72 @@ internal sealed class ConfirmDialog : Form
         Font = Face(10);
         BackColor = Theme.Panel;
         ForeColor = Ink;
-        ClientSize = new(540, 290);
+        float scopeRow = ways.AskScope ? 42 : 0, timeRow = ways.Timed ? 64 : 0, optionRow = ways.Option != null ? 32 : 0;
+        ClientSize = new(540, 308 + (int)(scopeRow + timeRow + optionRow));
         Padding = new(20, 16, 20, 14);
-        var root = Theme.Layout([-1], 48, 92, 42, 38, 42);
-        root.Controls.Add(Theme.Label(title, 13, true));
+        var root = Theme.Layout([-1], 48, 110, 42, scopeRow, timeRow, optionRow, 38, 42);
+        root.Controls.Add(Theme.Label(title, 13, true), 0, 0);
         var harm = Theme.Label("What can go wrong: " + risk, 10);
         harm.TextAlign = ContentAlignment.TopLeft;
-        root.Controls.Add(harm);
+        root.Controls.Add(harm, 0, 1);
         var after = Theme.Label(undo, 10);
         after.ForeColor = Soft;
         after.TextAlign = ContentAlignment.TopLeft;
-        root.Controls.Add(after);
+        root.Controls.Add(after, 0, 2);
+        if (ways.AskScope)
+        {
+            var row = Theme.Layout([120, -1], -1);
+            row.Controls.Add(Theme.Label("Applies to"));
+            // Without a known program file only the address can be named.
+            row.Controls.Add(scope = Combo("Applies to", ways.OnlyProgram == null ? ["Every program"] : ["Only " + ways.OnlyProgram, "Every program"]));
+            root.Controls.Add(row, 0, 3);
+        }
+        if (ways.Timed)
+        {
+            var row = Theme.Layout([120, -1], 38, 24);
+            row.Controls.Add(Theme.Label("Lasts"), 0, 0);
+            row.Controls.Add(time = Combo("Duration", [.. Times.Select(t => t.Text)]), 1, 0);
+            var ends = Theme.Label("A timed rule ends on time even if the monitor is closed.", 9);
+            ends.ForeColor = Soft;
+            row.Controls.Add(ends, 0, 1);
+            row.SetColumnSpan(ends, 2);
+            root.Controls.Add(row, 0, 4);
+        }
+        if (ways.Option != null) root.Controls.Add(option = new CheckBox { Text = ways.Option, Checked = ways.OptionOn, Dock = DockStyle.Fill, ForeColor = Ink }, 0, 5);
         var understood = new CheckBox { Text = "I understand these effects", Dock = DockStyle.Fill, ForeColor = Ink };
-        root.Controls.Add(understood);
+        root.Controls.Add(understood, 0, 6);
         var cancel = new RoundButton("Cancel") { Dock = DockStyle.Fill, DialogResult = DialogResult.Cancel };
         var go = new RoundButton(action, look: ButtonLook.Danger) { Dock = DockStyle.Fill, DialogResult = DialogResult.OK, Enabled = false };
         var buttons = Theme.Layout([-1, 110, 170], -1);
         buttons.Controls.Add(cancel, 1, 0);
         buttons.Controls.Add(go, 2, 0);
-        root.Controls.Add(buttons);
+        root.Controls.Add(buttons, 0, 7);
         Controls.Add(root);
-        understood.CheckedChanged += (_, _) => go.Enabled = understood.Checked;
+        void Ready() => go.Enabled = understood.Checked && time?.SelectedIndex != 0;
+        understood.CheckedChanged += (_, _) => Ready();
+        if (time != null) time.SelectedIndexChanged += (_, _) => Ready();
         CancelButton = cancel;
         ActiveControl = cancel;
         Shown += (_, _) => DarkTitle(this);
     }
 
-    public static bool Ask(Form owner, string title, string risk, string undo, string action)
+    public static bool Ask(Form owner, string title, string risk, string undo, string action) => Decide(owner, title, risk, undo, action, new()) != null;
+
+    /// <returns>What the user chose, or null after Cancel.</returns>
+    public static Decision? Decide(Form? owner, string title, string risk, string undo, string action, Ways ways)
     {
-        using var dialog = new ConfirmDialog(title, risk, undo, action);
-        if (!owner.ShowInTaskbar)
+        using var dialog = new ConfirmDialog(title, risk, undo, action, ways);
+        if (owner == null)
+        {
+            dialog.StartPosition = FormStartPosition.CenterScreen;
+            dialog.ShowInTaskbar = true;
+        }
+        else if (!owner.ShowInTaskbar)
         {
             dialog.StartPosition = FormStartPosition.Manual;
             dialog.Location = owner.Location;
         }
-        return dialog.ShowDialog(owner) == DialogResult.OK;
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+        return new(dialog.time == null ? null : Times[dialog.time.SelectedIndex].Lasts, dialog.scope?.Text == "Every program", dialog.option?.Checked == true);
     }
 }

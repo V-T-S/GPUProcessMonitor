@@ -155,7 +155,7 @@ public sealed partial class Dashboard
         selectedActions.Add((priorityChoice, Safe));
         Add("End process…", p => Change(p, null, false), Safe, ButtonLook.Danger);
         Add("End tree…", p => Change(p, null, true), Safe, ButtonLook.Danger);
-        Add("Block network…", _ => { }, _ => false, ButtonLook.Danger);
+        Add("Block network…", p => BlockNetwork(p.Info.Name, p.Info.Path), p => Blockable(p.Info.Path), ButtonLook.Danger);
         side.Controls.Add(flow);
         return side;
     }
@@ -249,7 +249,7 @@ public sealed partial class Dashboard
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Right };
         void Add(string text, Action click, bool enabled = true, ButtonLook look = ButtonLook.Normal) =>
             buttons.Controls.Add(new RoundButton(text, click, look) { AutoSize = true, Enabled = enabled, Margin = new(Px(6), Px(3), 0, 0) });
-        Add("Block network…", () => { }, false, ButtonLook.Danger);
+        Add("Block network…", () => BlockNetwork(item.Name, item.Path), Blockable(item.Path), ButtonLook.Danger);
         Add("End process…", () => Change(new GpuProcess(new(item.Key, item.Name, item.Path), null, null, []), null, false),
             ProcessActions.Allowed(item.Key), ButtonLook.Danger);
         bool watched = AlertsOn(item.Name, item.Path);

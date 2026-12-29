@@ -6,7 +6,7 @@ namespace GPUProcessMonitor.App;
 
 // What the fold-out map needs from the window around it.
 internal sealed record MapLinks(Action Close, Action<ProcessKey> Activity, Action<IPAddress> Ping, Func<HashSet<(ProcessKey Key, string Ip)>> Alerts,
-    Action<IPAddress, ProcessKey, string> AlertRule);
+    Action<IPAddress, ProcessKey, string> AlertRule, Action<IPAddress, ProcessKey, string> Block);
 
 // The map below the screens of the new window: everyday controls in one row, the rest in tabs beside the map.
 // Drawing, history and tracing are the same code as in the classic map window.
@@ -248,7 +248,7 @@ internal sealed partial class TrafficMap
         Add("Ping", link => WithIp(link, ip => { screen?.Close(); window.Ping(ip); }), Reachable);
         Add("Copy IP", link => Ranking.Copy(link.Ip.Ip), _ => true);
         Add("Alert on this IP", link => WithIp(link, ip => { screen?.Close(); window.AlertRule(ip, link.Key, link.Name); }), Reachable);
-        Add("Block this IP…", _ => { }, _ => false, ButtonLook.Danger);
+        Add("Block this IP…", link => WithIp(link, ip => { screen?.Close(); window.Block(ip, link.Key, link.Name); }), Reachable, ButtonLook.Danger);
         page.Controls.Add(actions);
         return page;
     }
