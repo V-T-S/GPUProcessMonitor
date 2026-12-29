@@ -8,11 +8,11 @@ namespace GPUProcessMonitor.App;
 internal sealed record MapLinks(Action Close, Action<ProcessKey> Activity, Action<IPAddress> Ping, Func<HashSet<(ProcessKey Key, string Ip)>> Alerts,
     Action<IPAddress, ProcessKey, string> AlertRule, Action<IPAddress, ProcessKey, string> Block);
 
-// The map below the screens of the new window: everyday controls in one row, the rest in tabs beside the map.
-// Drawing, history and tracing are the same code as in the classic map window.
+// The map below the screens: everyday controls in one row, the rest in tabs beside the map.
 internal sealed partial class TrafficMap
 {
-    private readonly MapLinks? links;
+    private readonly MapLinks links;
+    private CheckBox livePing=null!;
     private (ProcessKey Key, string Name)? follow, pinned;
     private bool showAll;
     private TableLayoutPanel fold = null!, side = null!, historyPage = null!;
@@ -88,7 +88,6 @@ internal sealed partial class TrafficMap
         Font = Face(10);
         AutoScaleDimensions = new(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        canvas.PickLines = true;
         canvas.AccessibleName = "World map";
         canvas.Picked += SelectCountry;
 
@@ -177,7 +176,7 @@ internal sealed partial class TrafficMap
             Rotate(true);
         };
         resumeMotion = motion.PerformClick;
-        ReadView = () => canvas.ReadView(.625f) with { Rotating = rotating, LapSeconds = lapSeconds, Westward = westward, StartMode = startMode, SpinOnExpand = spinOnExpand };
+        ReadView = () => canvas.ReadView() with { Rotating = rotating, LapSeconds = lapSeconds, Westward = westward, StartMode = startMode, SpinOnExpand = spinOnExpand };
         RestoreView = v =>
         {
             ApplyView(v, projection, motion);
@@ -274,7 +273,7 @@ internal sealed partial class TrafficMap
         AddColumns(past, ("Process", 190), ("Down", 78), ("Up", 78));
         past.CellValueNeeded += (_, e) =>
         {
-            if (e.RowIndex < historical.Length) e.Value = e.ColumnIndex == 0 ? HistoryName(historical[e.RowIndex]) : HistoryCell(e.RowIndex, e.ColumnIndex + 4);
+            if (e.RowIndex < historical.Length) e.Value = e.ColumnIndex == 0 ? HistoryName(historical[e.RowIndex]) : Amount(e.ColumnIndex == 1 ? historical[e.RowIndex].Bytes.Down : historical[e.RowIndex].Bytes.Up);
         };
         past.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.RowIndex < historical.Length) e.ToolTipText = HistoryTip(historical[e.RowIndex]); };
         past.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.RowIndex < historical.Length) Pin(historical[e.RowIndex].Key, historical[e.RowIndex].Name); };
@@ -431,7 +430,7 @@ internal sealed partial class TrafficMap
             ShowChosen();
             return;
         }
-        alerts = links!.Alerts();
+        alerts = links.Alerts();
         // A steady order, so entries do not move away while you read or click. Alerts come first.
         rows = [.. rows.OrderByDescending(Alerted).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Key.Pid).ThenBy(r => r.Ip.Ip, StringComparer.Ordinal)];
         ShowNothing(cards, noConnections, rows.Length > 0 ? null : data == null ? "Waiting for the first reading." :
@@ -521,6 +520,16 @@ internal sealed partial class TrafficMap
     }
 
     internal void TraceFromScreen(IPAddress ip) => StartTrace(ip, true);
+
+    // The switches --globe, --orbit and --orbit-ping.
+    internal void Start(bool orbit, bool ping)
+    {
+        ShowEveryProcess();
+        if (!canvas.Globe) ToggleGlobe();
+        if (orbit && screen == null) FlipFullScreen();
+        if (orbit && !rotating) rotation.PerformClick();
+        if (ping) livePing.Checked = true;
+    }
 
     private void ShowRoute()
     {

@@ -5,11 +5,8 @@ namespace GPUProcessMonitor.App;
 
 public sealed partial class Dashboard
 {
-    private readonly Button connections = Button("Connections");
     private readonly Dictionary<(ProcessKey Key, string Protocol, string Ip, int Port), PeerTotal> peers = [];
-    private Form? peerDialog;
     private Action? updatePeers;
-    private PeersView? peerView;
     private DateTimeOffset latestPeers;
     private (ProcessKey Key, string Name)? connectionScope;
 
@@ -54,38 +51,12 @@ public sealed partial class Dashboard
         x.Value.Last == latestPeers ? x.Value.DownloadRate : null, x.Value.Last == latestPeers ? x.Value.UploadRate : null,
         x.Value.Domains, x.Value.Down, x.Value.Up, x.Value.Last, x.Value.Down == null ? "Unknown" : x.Value.Partial ? "Partial" : "Measured"));
 
-    private void TraceOnGlobe(System.Net.IPAddress ip)
-    {
-        if (modern) { OpenMap().TraceFromScreen(ip); return; }
-        ShowMap(null);
-        trafficMap!.TraceGlobe(ip);
-    }
+    private void TraceOnGlobe(System.Net.IPAddress ip) => OpenMap().TraceFromScreen(ip);
 
     private void ShowPeers(string search)
     {
-        if (modern)
-        {
-            ShowScreen("Connections");
-            peersScreen!.Search = search;
-            return;
-        }
-        if (peerDialog != null)
-        {
-            if (peerView != null) peerView.Search = search;
-            peerDialog.Activate();
-            return;
-        }
-        var form = new Form { Text = "Connections · observed session totals", StartPosition = FormStartPosition.CenterParent,
-            Size = new(1290, 590), MinimumSize = new(720,360), BackColor = Background, ForeColor = Ink,
-            Padding = new(12), Font = Face(10), AutoScaleMode = AutoScaleMode.Dpi };
-        if (!ShowInTaskbar) { form.StartPosition = FormStartPosition.Manual; form.Location = Location; form.ShowInTaskbar = false; }
-        peerDialog = form;
-        var view = peerView = new PeersView(PeerRows, [146,65,58,143,60,100,100,185,95,95,90,96], TraceOnGlobe) { Search = search };
-        form.Controls.Add(view);
-        updatePeers = view.Render;
-        form.Shown += (_, _) => { DarkTitle(form); view.Render(); };
-        form.FormClosed += (_, _) => { peerDialog = null; peerView = null; updatePeers = null; };
-        form.Show(this);
+        ShowScreen("Connections");
+        peersScreen!.Search = search;
     }
 
     private Control ConnectionsScreen()

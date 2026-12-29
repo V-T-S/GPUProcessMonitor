@@ -21,8 +21,6 @@ internal sealed partial class TrafficMap
         refreshDetails?.Invoke();
     }
 
-    internal void TraceGlobe(IPAddress destination)=>RunTrace(destination,true);
-
     private async void RunTrace(IPAddress destination,bool globe)
     {
         autoTrace.Checked=false;
@@ -36,12 +34,11 @@ internal sealed partial class TrafficMap
             var geography=await WorldData.Shared.Value;
             if(token.IsCancellationRequested || IsDisposed) return;
             SelectCountry(null);
-            if(links==null) ShowProcess(null);
             var target=geography.Locate(destination.ToString());
             var center=target?.Position??new PointF(0,14);
             if(!globe) center=new(0,14);
             int previousMode=startMode;
-            RestoreView(ReadView() with { Globe=globe,Zoom=1,X=center.X,Y=center.Y,Columns=null,Rotating=false,StartMode=2 });
+            RestoreView(ReadView() with { Globe=globe,Zoom=1,X=center.X,Y=center.Y,Rotating=false,StartMode=2 });
             startMode=previousMode;
             SyncRotationOptions();
             Rotate(false);
@@ -98,8 +95,6 @@ internal sealed partial class TrafficMap
         private string? destination;
         private long phaseStart, paused;
         private bool tracing;
-        public Action<RouteHop,string,List<PointF>,PointF>? InspectHop;
-        public int HopCount=>trace.Count;
         public IReadOnlyList<RouteHop> Trace=>trace;
         public string? Destination=>destination;
         public bool Tracing=>tracing;
@@ -221,7 +216,6 @@ internal sealed partial class TrafficMap
             g.FillRectangle(dark,header);
             TextRenderer.DrawText(g,caption,Font,header,Orange,TextFormatFlags.VerticalCenter|
                 TextFormatFlags.HorizontalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
-            if(current>=0) InspectHop?.Invoke(trace[current],caption,pins,particle);
         }
     }
 }

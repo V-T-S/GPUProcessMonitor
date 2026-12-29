@@ -8,7 +8,6 @@ internal sealed partial class TrafficMap
     {
         public PathView[]? Paths { get; private set; }
         private long routeClock, lastDraw;
-        public Action<int,int,int,int,int>? InspectPaths;
         private readonly Dictionary<string,int> lanes=[];
         private readonly Dictionary<string,int> usage=[];
         public void SetPaths(PathView[]? paths)
@@ -174,8 +173,7 @@ internal sealed partial class TrafficMap
                     TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
             }
             foreach(var (pt,hop,color) in visibleLabels) TimeLabel(g,pt,hop,color,boxes);
-            InspectPaths?.Invoke(ready,segments,dots,markers.Count,visibleLabels.Count);
-            TextRenderer.DrawText(g,$"{ready}/{Paths.Length} routes  •  {(PickLines?"Routes tab":"Hop details")} for all times",Font,
+            TextRenderer.DrawText(g,$"{ready}/{Paths.Length} routes  •  Routes tab for all times",Font,
                 new Rectangle(4,Height-24,Math.Max(1,Width/2-52),23),Theme.Soft,Theme.Background,
                 TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter);
         }

@@ -7,16 +7,15 @@ namespace GPUProcessMonitor.App;
 public sealed partial class Dashboard
 {
     private BehaviorMonitor? behavior;
-    private long notifiedBehavior, nextResponse, nextBehaviorCheck, nextBalloon;
+    private long nextResponse, nextBehaviorCheck, nextBalloon;
     private Task? responseTask;
     private Guid lastResponse;
-    private BehaviorWindow? behaviorWindow;
 
     private void InitializeBehavior(ICollector collector)
     {
         // Listens only after the user has chosen a mode.
-        if (modern) StartNewPrograms();
-        if (modern && settingsFile != null) StartUpdates();
+        StartNewPrograms();
+        if (settingsFile != null) StartUpdates();
         // Offscreen checks and synthetic collectors must not create personal telemetry logs.
         if (settingsFile == null || collector is not WindowsCollector windows) return;
         behavior = new BehaviorMonitor(preferences.Behavior ?? new BehaviorOptions());
@@ -27,24 +26,8 @@ public sealed partial class Dashboard
 
     private void OpenBehavior(ProcessKey? process = null)
     {
-        if (modern)
-        {
-            ShowScreen("Activity & evidence");
-            activityScreen!.FocusProcess(process);
-            return;
-        }
-        if (behavior == null)
-        {
-            MessageBox.Show(this, "Behavior telemetry is available in the normal Windows dashboard.");
-            return;
-        }
-        if (behaviorWindow == null || behaviorWindow.IsDisposed)
-        {
-            behaviorWindow = new BehaviorWindow(behavior, () => lastSample, SaveMonitoring);
-            behaviorWindow.Show(this);
-        }
-        behaviorWindow.FocusProcess(process);
-        behaviorWindow.Activate();
+        ShowScreen("Activity & evidence");
+        activityScreen!.FocusProcess(process);
     }
 
     private void UpdateBehavior()
@@ -52,17 +35,7 @@ public sealed partial class Dashboard
         if (behavior is not { } monitor || Environment.TickCount64 < nextBehaviorCheck) return;
         nextBehaviorCheck = Environment.TickCount64 + 2000;
         long alerts = monitor.AlertCount;
-        if (modern) AnnounceAlerts(monitor);
-        else if (alerts != notifiedBehavior)
-        {
-            if (tray.Visible && Environment.TickCount64 >= nextBalloon)
-            {
-                notifiedBehavior = alerts;
-                nextBalloon = Environment.TickCount64 + 10000;
-                tray.ShowBalloonTip(5000, "Process behavior alert",
-                    "Review new process activity alerts in AV-Scan → Activity & evidence.", ToolTipIcon.Warning);
-            }
-        }
+        AnnounceAlerts(monitor);
         if (alerts == 0 || !monitor.Options.AutomaticProtection || responseTask is { IsCompleted: false } ||
             Environment.TickCount64 < nextResponse || lastSample == null) return;
         // A restricted destination or unusual permission is not proof of malware.

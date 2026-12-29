@@ -21,32 +21,7 @@ internal sealed partial class TrafficMap
     private bool InHistory => period.SelectedIndex > 0;
     private sealed record HistoricRow(string Name, ProcessKey Key, string Place, string Ip, string Dns, Transfer Bytes);
     private HistoricRow[] historical = [];
-    private string[] liveHeaders = [];
     private static readonly int[] Hours = [0,1,24,168];
-
-    private Control HistoryBar(bool embedded)
-    {
-        var line = embedded ? Theme.Layout([-1],40,40) : Theme.Layout([132,143,79,69,64,-1,165,76], -1);
-        var head = embedded ? Theme.Layout([126,-1,78,72,66,79], -1) : line;
-        var help = Theme.Label(embedded ? "   Select a period for replay and totals." : "   Select a time range for totals and animated replay.",9);
-        help.ForeColor = Soft;
-        if (embedded)
-        {
-            var bottom = Theme.Layout([-1,170], -1);
-            line.Controls.Add(head);
-            line.Controls.Add(bottom);
-            bottom.Controls.Add(timeline,0,0);
-            bottom.Controls.Add(timeText,1,0);
-        }
-        Control[] items = embedded ? [period,grouping,play,summary,speed,reload] :
-            [period,grouping,play,summary,speed,timeline,timeText,reload];
-        for (int i = 0; i < items.Length; i++) head.Controls.Add(items[i],i,0);
-        head.Controls.Add(help,1,0);
-        head.SetColumnSpan(help,5);
-        WireHistory();
-        period.SelectedIndexChanged += (_, _) => help.Visible = !InHistory;
-        return line;
-    }
 
     private void WireHistory()
     {
@@ -79,7 +54,7 @@ internal sealed partial class TrafficMap
         timeText.ForeColor = Soft;
         reload.Enabled = InHistory;
         timeText.Text = InHistory ? "" : archive == null || !archive.Enabled ? "Recording off" : "Live  •  7-day history";
-        if (links != null) ShowHistoryRows();
+        ShowHistoryRows();
     }
 
     private void StopReplay() { replay.Stop(); play.Text = "Replay"; }
@@ -100,21 +75,14 @@ internal sealed partial class TrafficMap
         recorded = null;
         position = -1;
         SetHistoryControls(false);
-        if (liveHeaders.Length == 0) liveHeaders = grid.Columns.Cast<DataGridViewColumn>().Select(c => c.HeaderText).ToArray();
         if (!InHistory)
         {
-            for (int i = 0; i < grid.ColumnCount; i++)
-            {
-                grid.Columns[i].HeaderText = liveHeaders[i];
-                grid.Columns[i].Visible = i switch { 2 => country == null, 7 or 8 => country != null, _ => true };
-            }
             canvas.ReplayStart = null;
             if (data != null) Present(data);
             return;
         }
         historical = [];
-        if (links == null) grid.RowCount = 0;
-        else ShowPast();
+        ShowPast();
         canvas.UpdateLinks([]);
         status.Text = "Reading local history…";
         if (archive == null) { status.Text = "No map archive in this session."; return; }
@@ -161,16 +129,6 @@ internal sealed partial class TrafficMap
             string.Join("   ·   ",new[] {row.Place,row.Ip,row.Dns}.Where(s => s.Length > 0));
     }
 
-    private object HistoryCell(int index, int column)
-    {
-        var r = historical[index];
-        return column switch
-        {
-            0 => r.Name, 1 => r.Key.Pid, 2 => r.Place, 3 => r.Ip, 4 => r.Dns,
-            5 => Amount(r.Bytes.Down), 6 => Amount(r.Bytes.Up), _ => ""
-        };
-    }
-
     private void DrawHistory()
     {
         if (recorded == null || world == null || !InHistory) return;
@@ -178,13 +136,7 @@ internal sealed partial class TrafficMap
         canvas.ReplayInterval = replay.Interval;
         var slice = position < 0 ? recorded.Total : recorded.Frames[position];
         int mode = grouping.SelectedIndex;
-        bool[] visible = [true,true,mode is 0 or 2 or 3,mode is 0 or 3,mode is 0 or 4,true,true,false,false];
-        string[] titles = ["Process","PID","Country","Remote IP","DNS candidates","Downloaded","Uploaded"];
-        for (int i = 0; i < grid.ColumnCount; i++)
-        {
-            if (i < titles.Length && grid.Columns[i].HeaderText != titles[i]) grid.Columns[i].HeaderText = titles[i];
-            if (grid.Columns[i].Visible != visible[i]) grid.Columns[i].Visible = visible[i];
-        }
+        bool places = mode is 0 or 2 or 3, addresses = mode is 0 or 3, names = mode is 0 or 4;
         var hosts = new Dictionary<string,Country?>();
         var routes = new Dictionary<Country,Transfer>();
         var groups = new Dictionary<(string Name,ProcessKey Key,string Place,string Ip,string Dns),Transfer>();
@@ -199,19 +151,13 @@ internal sealed partial class TrafficMap
             string dns = k.Dns.Length == 0 ? "Unknown" : k.Dns.Contains(',') ? "Shared · " + k.Dns : k.Dns;
             if (term.Length > 0 && !$"{k.Name} {k.Process.Pid} {location} {k.Ip} {dns}".Contains(term,StringComparison.OrdinalIgnoreCase)) continue;
             if (place != null) routes[place] = routes.GetValueOrDefault(place)+bytes;
-            var id = (k.Name,k.Process,visible[2] ? location : "",visible[3] ? k.Ip : "",visible[4] ? dns : "");
+            var id = (k.Name,k.Process,places ? location : "",addresses ? k.Ip : "",names ? dns : "");
             groups[id] = groups.GetValueOrDefault(id)+bytes;
             total += bytes;
         }
         historical = groups.Select(k => new HistoricRow(k.Key.Name,k.Key.Key,k.Key.Place,k.Key.Ip,k.Key.Dns,k.Value))
             .OrderByDescending(r => r.Bytes.Down+r.Bytes.Up).ThenBy(r => r.Name).ToArray();
-        if (links == null)
-        {
-            grid.RowCount = historical.Length;
-            grid.ClearSelection();
-            grid.Invalidate();
-        }
-        else ShowPast();
+        ShowPast();
         canvas.UpdateLinks(routes.Select(r => new Link("",default,new IpTraffic("","","",r.Value.Down,r.Value.Up),r.Key)).ToArray());
         string warning = slice.Missing > 0 || recorded.DamagedBlocks > 0 ? "   •   Partial data" : "";
         if (archive?.Error != null) warning = "   •   " + archive.Error;

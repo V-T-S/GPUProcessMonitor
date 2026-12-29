@@ -3,7 +3,7 @@ using static GPUProcessMonitor.App.Theme;
 
 namespace GPUProcessMonitor.App;
 
-// Observed endpoints with session totals. Used by the Connections screen and the classic window.
+// Observed endpoints with session totals. Used by the Connections screen.
 internal sealed class PeersView : TableLayoutPanel
 {
     internal sealed record Row(ProcessKey Key, string Name, string Protocol, string Ip, int Port, double? Down, double? Up,
@@ -29,7 +29,7 @@ internal sealed class PeersView : TableLayoutPanel
     public Row? Chosen => Grid.CurrentRow?.Tag as Row;
     public Row[] Rows => [.. Grid.Rows.Cast<DataGridViewRow>().Select(r => r.Tag).OfType<Row>()];
 
-    public PeersView(Func<IEnumerable<Row>> source, int[] widths, Action<System.Net.IPAddress> globe, Action<System.Net.IPAddress, bool>? open = null)
+    public PeersView(Func<IEnumerable<Row>> source, int[] widths, Action<System.Net.IPAddress> globe, Action<System.Net.IPAddress, bool> open)
     {
         this.source = source;
         Dock = DockStyle.Fill;

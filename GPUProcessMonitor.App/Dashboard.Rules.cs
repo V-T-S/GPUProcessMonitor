@@ -23,7 +23,7 @@ public sealed partial class Dashboard
         alertRules = new(Path.Combine(MonitorStorage.Root, "alert-rules.json"));
         alertRules.Changed += () => behavior?.Use(alertRules.Rules);
         var old = preferences.Behavior;
-        if (modern && old != null && (old.RestrictedIps?.Length > 0 || old.RestrictedResources?.Length > 0))
+        if (old != null && (old.RestrictedIps?.Length > 0 || old.RestrictedResources?.Length > 0))
             try
             {
                 // The rules are saved first, so nothing is lost if the second step fails.

@@ -20,36 +20,6 @@ public sealed partial class Dashboard
     private readonly Label engineTitle = Label("ENGINES", 9, true);
     private static readonly int[] Windows = [60, 300, 900, 3600];
 
-    private Control Charts()
-    {
-        var layout = Theme.Layout([-1, 288], -1);
-        layout.Padding = new(4, 3, 4, 3);
-        var plot = Theme.Layout([-1], 40, -1);
-        plot.BackColor = Theme.Panel;
-        var tools = Theme.Layout([138, 148, -1, 100], -1);
-        tools.Padding = new(10, 0, 10, 0);
-        seriesA.Padding = new(12, 0, 0, 0);
-        tools.Controls.Add(mode);
-        tools.Controls.Add(seriesA);
-        tools.Controls.Add(seriesB);
-        tools.Controls.Add(window);
-        plot.Controls.Add(tools);
-        plot.Controls.Add(chart);
-        layout.Controls.Add(plot);
-        var right = Theme.Layout([-1], 40, -1);
-        var head = Theme.Layout([-1, 100], -1);
-        head.Padding = new(14, 0, 0, 0);
-        right.Margin = new(10, 0, 0, 0);
-        right.BackColor = Theme.Panel;
-        engineTitle.ForeColor = Mint;
-        head.Controls.Add(engineTitle);
-        head.Controls.Add(sensorSwitch);
-        right.Controls.Add(head);
-        right.Controls.Add(engines);
-        layout.Controls.Add(right);
-        return layout;
-    }
-
     private void ConfigureCharts()
     {
         window.SelectedIndexChanged += (_, _) => PlotHistory();
@@ -137,7 +107,6 @@ public sealed partial class Dashboard
         engines.Items.AddRange(list.ToArray());
         engines.TopIndex = Math.Clamp(index, 0, list.Count - 1);
         engines.EndUpdate();
-        UpdateHardwareSummary();
         hints.SetToolTip(engines, string.Join(Environment.NewLine, list));
     }
 }

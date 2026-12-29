@@ -4,7 +4,7 @@ using static GPUProcessMonitor.App.Theme;
 
 namespace GPUProcessMonitor.App;
 
-// Activity, Connections and Compare inside the new window, and the pages that open from a screen.
+// Activity, Connections and Compare inside the window, and the pages that open from a screen.
 public sealed partial class Dashboard
 {
     private AlertReviews reviews = new();
@@ -19,7 +19,7 @@ public sealed partial class Dashboard
         entry => Change(new GpuProcess(new(entry.Key, entry.Name, entry.Path), null, null, []), null, false),
         path => OpenLocation(new GpuProcess(new(default, "", path), null, null, [])),
         OpenPage, MonitoringSettings, () => ShowScreen("Monitor"), ShowError, FollowMap,
-        entry => BlockNetwork(entry.Name, entry.Path)));
+        entry => BlockNetwork(entry.Name, entry.Path), BlockAddress));
 
     private Entry? EntryFor(ProcessKey key)
     {
@@ -46,9 +46,9 @@ public sealed partial class Dashboard
     {
         if (compare == null)
         {
-            compare = new CompareWindow(overview, ShowPeers, ownData, ShowMap, true, OpenBehavior, ShowEntry)
+            compare = new CompareWindow(overview, ShowPeers, ownData, ShowMap, ShowEntry)
                 { TopLevel = false, FormBorderStyle = FormBorderStyle.None, MinimumSize = Size.Empty, Dock = DockStyle.Fill, ShowInTaskbar = false };
-            FormClosed += (_, _) => compare.SaveEmbeddedLayout?.Invoke();
+            FormClosed += (_, _) => compare.SaveLayout?.Invoke();
             compareScreen.Controls.Add(compare);
             compare.Show();
         }

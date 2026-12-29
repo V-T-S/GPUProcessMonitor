@@ -4,7 +4,7 @@ using GPUProcessMonitor.Infrastructure;
 
 namespace GPUProcessMonitor.App;
 
-// The world map folds out below every screen of the new window.
+// The world map folds out below every screen.
 public sealed partial class Dashboard
 {
     private sealed class Stage : System.Windows.Forms.Panel
@@ -94,7 +94,7 @@ public sealed partial class Dashboard
         bool opening = !mapOpen;
         if (trafficMap == null)
         {
-            trafficMap = new TrafficMap(archive, true, new(CloseMap, key => OpenBehavior(key), ip => ShowPing(ip, false), MapAlerts, AlertAddress, BlockAddress))
+            trafficMap = new TrafficMap(archive, new(CloseMap, key => OpenBehavior(key), ip => ShowPing(ip, false), MapAlerts, AlertAddress, BlockAddress))
                 { TopLevel = false, FormBorderStyle = FormBorderStyle.None, MinimumSize = Size.Empty, ShowInTaskbar = false, Visible = false };
             stageBody.Controls.Add(trafficMap);
             if (mapView != null) trafficMap.RestoreView(mapView);
@@ -111,6 +111,12 @@ public sealed partial class Dashboard
         }
         if (reveal) stage.AutoScrollPosition = new(0, stageBody.Height);
         return trafficMap;
+    }
+
+    internal void StartMap(string look)
+    {
+        ShowMap(null);
+        if (look != "--map") trafficMap!.Start(look != "--globe", look is "--orbit-ping" or "--orbit-all");
     }
 
     private void CloseMap()

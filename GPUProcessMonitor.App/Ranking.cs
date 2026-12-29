@@ -228,7 +228,7 @@ internal sealed class Ranking : ThemedGrid
             e.SuppressKeyPress = true;
             inspect(entries[i]);
         };
-        var menu = new ContextMenuStrip { Renderer=new Dashboard.LayoutRenderer() };
+        var menu = new ContextMenuStrip { Renderer=new MenuRenderer() };
         Disposed += (_, _) => menu.Dispose();
         Entry? target = null;
         var expand = menu.Items.Add("Expand IPs", null, (_, _) =>

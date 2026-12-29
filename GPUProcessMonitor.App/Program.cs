@@ -25,7 +25,7 @@ internal static class Program
         {
             int seconds = 15;
             if (args.Length > 1 && (!int.TryParse(args[1], out seconds) || seconds is < 5 or > 86400)) return 2;
-            using var test = new Dashboard(new WindowsCollector(), modern: !checkNetwork)
+            using var test = new Dashboard(new WindowsCollector())
             {
                 ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new(-15000, -15000)
             };
@@ -43,23 +43,9 @@ internal static class Program
             if (checkNetwork && !test.NetworkRatesDisplayed) return 5;
             return rendered ? 0 : 4;
         }
-        // The new window is the default. The older switches open views that exist only in the classic window for now.
-        bool modern = args.Length == 0 || args is ["--network"];
-        using var dashboard = new Dashboard(new WindowsCollector(), SettingsFile.Local(), modern: modern);
-        if(args is ["--orbit-all"] or ["--check-multiroute"])
-            dashboard.Shown+=async (_,_)=>await dashboard.OpenAllRoutes(args[0]=="--check-multiroute");
-        if(args is ["--orbit-ping"] or ["--check-live-routes"])
-            dashboard.Shown+=async (_,_)=>await dashboard.OpenLiveRoutes(args[0]=="--check-live-routes");
-        if(args is ["--orbit"] or ["--check-orbit"])
-            dashboard.Shown+=async (_,_)=>await dashboard.OpenOrbit(args[0]=="--check-orbit");
-        if (args is ["--globe"]) dashboard.Shown += (_,_)=>dashboard.OpenGlobe();
-        if (args is ["--network"] or ["--classic", "--network"]) dashboard.OpenNetwork();
-        if (args is ["--full"] || args is ["--classic"] && SettingsFile.Local().Load().StartFull) dashboard.Shown += (_, _) => dashboard.OpenFullDashboard();
-        if (args is ["--map"]) dashboard.Shown += (_, _) =>
-        {
-            dashboard.OpenCompare();
-            dashboard.ShowMap(null);
-        };
+        using var dashboard = new Dashboard(new WindowsCollector(), SettingsFile.Local());
+        if (args is ["--network"]) dashboard.OpenNetwork();
+        if (args is ["--map"] or ["--globe"] or ["--orbit"] or ["--orbit-ping"] or ["--orbit-all"]) dashboard.Shown += (_, _) => dashboard.StartMap(args[0]);
         if (args is ["--compare"] or ["--all"]) dashboard.Shown += (_, _) => dashboard.OpenCompare(args[0] == "--all");
         Application.Run(dashboard);
         return 0;

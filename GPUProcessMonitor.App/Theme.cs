@@ -22,14 +22,7 @@ internal static partial class Theme
         Text = text, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
         Font = Face(points, bold), Margin = Padding.Empty, ForeColor = Ink, UseMnemonic = false
     };
-    public static Button Button(string name)
-    {
-        var b = new Button { Text = name, ForeColor = Ink, BackColor = Raised, FlatStyle = FlatStyle.Flat,
-            Dock = DockStyle.Fill, Cursor = Cursors.Hand, UseVisualStyleBackColor = false, Margin = new(3, 5, 3, 5) };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Line;
-        return b;
-    }
+    public static RoundButton Button(string name) => new(name) { Dock = DockStyle.Fill, Margin = new(3, 5, 3, 5) };
 
     public static ComboBox Combo(string accessible, params string[] items)
     {
@@ -72,26 +65,21 @@ internal static partial class Theme
 }
 internal sealed class MetricCard : Control
 {
-    private readonly Color accent;
-    private readonly Font title = Theme.Face(9, true), large = Theme.Face(18, true), small = Theme.Face(9);
+    private readonly Font large = Theme.Face(18, true), small = Theme.Face(9);
     private string value = "—", note = "";
-    private double? rate;
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool Compact { get; set; }
-    public MetricCard(string text, Color color)
+    public MetricCard(string text)
     {
         Text = text;
-        accent = color;
         Dock = DockStyle.Fill;
         BackColor = Theme.Panel;
         Margin = new(4, 6, 4, 6);
         DoubleBuffered = true;
     }
 
-    public void ShowValue(string number, string detail, double? fraction)
+    public void ShowValue(string number, string detail)
     {
-        if (value == number && note == detail && rate == fraction) return;
-        (value, note, rate) = (number, detail, fraction);
+        if (value == number && note == detail) return;
+        (value, note) = (number, detail);
         AccessibleName = $"{Text} {number} {detail}";
         Invalidate();
     }
@@ -103,36 +91,22 @@ internal sealed class MetricCard : Control
         void Draw(string s, Font f, Color c, int y, int h) => TextRenderer.DrawText(e.Graphics, s, f,
             new Rectangle(x, Px(y), width, Px(h)), c, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
-        if (Compact)
-        {
-            using var path = RoundButton.Rounded(new(0, 0, Width - 1, Height - 1), Px(10));
-            using var back = new SolidBrush(Theme.Panel);
-            using var edge = new Pen(Theme.Line);
-            e.Graphics.Clear(Parent?.BackColor ?? Theme.Background);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            e.Graphics.FillPath(back, path);
-            e.Graphics.DrawPath(edge, path);
-            Draw(Text, small, Theme.Soft, 6, 18);
-            int left = x + TextRenderer.MeasureText(Text, small).Width;
-            TextRenderer.DrawText(e.Graphics, note, small, new Rectangle(left, Px(6), Math.Max(0, Width - left - x), Px(18)), Theme.Soft,
-                TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
-            Draw(value, large, Theme.Ink, 23, 30);
-            return;
-        }
-        Draw(Text, title, accent, 9, 20);
-        Draw(value, large, Theme.Ink, 28, 34);
-        Draw(note, small, Theme.Soft, 63, 20);
-        if (rate.HasValue)
-        {
-            using var track = new SolidBrush(Theme.Line);
-            using var fill = new SolidBrush(accent);
-            e.Graphics.FillRectangle(track, x, Height - Px(10), width, Px(3));
-            e.Graphics.FillRectangle(fill, x, Height - Px(10), (int)(width * Math.Clamp(rate.Value, 0, 1)), Px(3));
-        }
+        using var path = RoundButton.Rounded(new(0, 0, Width - 1, Height - 1), Px(10));
+        using var back = new SolidBrush(Theme.Panel);
+        using var edge = new Pen(Theme.Line);
+        e.Graphics.Clear(Parent?.BackColor ?? Theme.Background);
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        e.Graphics.FillPath(back, path);
+        e.Graphics.DrawPath(edge, path);
+        Draw(Text, small, Theme.Soft, 6, 18);
+        int left = x + TextRenderer.MeasureText(Text, small).Width;
+        TextRenderer.DrawText(e.Graphics, note, small, new Rectangle(left, Px(6), Math.Max(0, Width - left - x), Px(18)), Theme.Soft,
+            TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+        Draw(value, large, Theme.Ink, 23, 30);
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { title.Dispose(); large.Dispose(); small.Dispose(); }
+        if (disposing) { large.Dispose(); small.Dispose(); }
         base.Dispose(disposing);
     }
 }

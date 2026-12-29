@@ -8,7 +8,7 @@ namespace GPUProcessMonitor.App;
 // Monitor: totals, suggested actions, the live process list and the selected process.
 public sealed partial class Dashboard
 {
-    private sealed record Suggestion(string Tag, int Pid, string Name, string? Path, ProcessKey Key, string Reason);
+    private sealed record Suggestion(string Tag, int Pid, string Name, string? Path, ProcessKey Key, string Reason, string? Address = null);
     private readonly Label suggestionTitle = Label("Suggested actions", 11, true);
     private readonly System.Windows.Forms.Panel suggestionRows = new() { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
     private TableLayoutPanel? monitorPage;
@@ -28,10 +28,8 @@ public sealed partial class Dashboard
         page.Controls.Add(Label("Monitor", 17, true));
         page.SizeChanged += (_, _) => SizeSuggestions();
         var cards = Theme.Layout([-1, -1, -1, -1], -1);
-        foreach (var (card, title) in new[] { (gpu, "GPU"), (dedicated, "Dedicated"), (shared, "Shared"), (traffic, "Network") })
+        foreach (var card in new[] { gpu, dedicated, shared, traffic })
         {
-            card.Text = title;
-            card.Compact = true;
             card.Margin = new(card == gpu ? 0 : 5, 0, card == traffic ? 0 : 5, 10);
             cards.Controls.Add(card);
         }
@@ -180,7 +178,7 @@ public sealed partial class Dashboard
             countedLeads = counted;
             activityLeads = monitor.SnapshotEvents().Where(e => e.Severity == "High" && e.Key.Verified && reviews.State(e) == AlertState.ToReview)
                 .DistinctBy(e => (e.Key, e.Reason))
-                .Select(e => new Suggestion("Activity", e.Pid, e.Process, null, e.Key, e.Reason ?? e.Operation)).ToArray();
+                .Select(e => new Suggestion("Activity", e.Pid, e.Process, null, e.Key, e.Reason ?? e.Operation, EventGroup.Address(e))).ToArray();
         }
         var known = data.Adapters.SelectMany(a => a.Processes).Select(p => p.Info).Concat(data.Network.Select(p => p.Info))
             .Concat(data.Ram?.Processes.Select(p => new ProcessInfo(p.Key, p.Name, p.Path)) ?? [])
@@ -241,7 +239,7 @@ public sealed partial class Dashboard
         row.Controls.Add(new IconBox(table.IconFor) { File = item.Path });
         var program = Label(item.Name, 10, true);
         row.Controls.Add(program);
-        var why = Label(item.Reason + ". A lead, not proof.", 9);
+        var why = Label(item.Reason.TrimEnd('.') + ". A lead, not proof.", 9);
         why.ForeColor = Soft;
         row.Controls.Add(why);
         hints.SetToolTip(program, $"{item.Name}, PID {item.Pid}\n{item.Path ?? "Path unavailable"}");
@@ -249,7 +247,8 @@ public sealed partial class Dashboard
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Right };
         void Add(string text, Action click, bool enabled = true, ButtonLook look = ButtonLook.Normal) =>
             buttons.Controls.Add(new RoundButton(text, click, look) { AutoSize = true, Enabled = enabled, Margin = new(Px(6), Px(3), 0, 0) });
-        Add("Block network…", () => BlockNetwork(item.Name, item.Path), Blockable(item.Path), ButtonLook.Danger);
+        if (item.Address is { } address) Add("Block this IP…", () => BlockAddress(System.Net.IPAddress.Parse(address), item.Key, item.Name), true, ButtonLook.Danger);
+        else Add("Block network…", () => BlockNetwork(item.Name, item.Path), Blockable(item.Path), ButtonLook.Danger);
         Add("End process…", () => Change(new GpuProcess(new(item.Key, item.Name, item.Path), null, null, []), null, false),
             ProcessActions.Allowed(item.Key), ButtonLook.Danger);
         bool watched = AlertsOn(item.Name, item.Path);
@@ -265,7 +264,7 @@ public sealed partial class Dashboard
 
     private void ChooseColumns()
     {
-        var menu = new ContextMenuStrip { Renderer = new LayoutRenderer(), ShowCheckMargin = true, ShowImageMargin = false };
+        var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowCheckMargin = true, ShowImageMargin = false };
         for (int i = 0; i < ProcessTable.Optional.Length; i++)
         {
             int bit = 1 << i;

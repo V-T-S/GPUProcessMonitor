@@ -11,10 +11,7 @@ public sealed class SettingsFile(string path)
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            var settings = doc.Deserialize<Preferences>()?.Normalize() ?? new();
-            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("DashboardVersion",out _)
-                ? settings : settings with { StartFull = true };
+            return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path))?.Normalize() ?? new();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }

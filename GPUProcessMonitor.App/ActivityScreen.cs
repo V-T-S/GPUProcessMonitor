@@ -7,7 +7,7 @@ namespace GPUProcessMonitor.App;
 // What the screen needs from the window around it.
 internal sealed record ActivityLinks(Func<BehaviorMonitor?> Monitor, AlertReviews Reviews, Func<ProcessKey, Entry?> Find,
     Func<Snapshot?> Sample, Func<string?, Bitmap?> Icon, Action<string> Connections, Action<Entry> End, Action<string> OpenLocation,
-    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error, Action ScopeChanged, Action<Entry> Block);
+    Action<string, Control> OpenPage, Action Settings, Action BackToMonitor, Action<Exception> Error, Action ScopeChanged, Action<Entry> Block, Action<System.Net.IPAddress, ProcessKey, string> BlockAddress);
 
 // Activity & evidence: the process, its events, and the evidence beside them.
 internal sealed class ActivityScreen : TableLayoutPanel
@@ -45,7 +45,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
 
     private readonly TableLayoutPanel evidence;
     private readonly Label position = Label("", 9), say = Label("", 10, true), why = Label("", 9.5f), help = Label("", 9), state = Label("", 9.5f, true);
-    private readonly RoundButton previous, next, review, ignore, undo, verify, channel, copy, only;
+    private readonly RoundButton previous, next, review, ignore, undo, blockIp, verify, channel, copy, only;
     private readonly TextBox detail = new() { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical,
         BorderStyle = BorderStyle.None, BackColor = Raised, ForeColor = Ink, AccessibleName = "Evidence details", Margin = new(0, 4, 0, 4) };
 
@@ -138,7 +138,7 @@ internal sealed class ActivityScreen : TableLayoutPanel
         // Low windows scroll the evidence instead of squeezing it.
         scroll.SizeChanged += (_, _) =>
         {
-            int least = LogicalToDeviceUnits(330);
+            int least = LogicalToDeviceUnits(366);
             bool bar = scroll.Height < least;
             evidence.Size = new(scroll.Width - (bar ? SystemInformation.VerticalScrollBarWidth : 0) - LogicalToDeviceUnits(4), Math.Max(least, scroll.Height));
         };
@@ -169,7 +169,11 @@ internal sealed class ActivityScreen : TableLayoutPanel
             if (links.Reviews.State(e) == AlertState.Ignored) links.Reviews.StopIgnoring(e);
             else links.Reviews.UndoReview(e);
         })) { AutoSize = true };
-        decide.Controls.AddRange([review, ignore, state, undo]);
+        blockIp = new("Block this IP…", () =>
+        {
+            if (shown != null && EventGroup.Address(shown) is { } ip) links.BlockAddress(System.Net.IPAddress.Parse(ip), shown.Key, shown.Process);
+        }, ButtonLook.Danger) { AutoSize = true };
+        decide.Controls.AddRange([review, ignore, state, undo, blockIp]);
         evidence.Controls.Add(decide, 0, 3);
         help.ForeColor = Soft;
         evidence.Controls.Add(help, 0, 4);
@@ -476,6 +480,9 @@ internal sealed class ActivityScreen : TableLayoutPanel
         var current = links.Reviews.State(e);
         bool alert = current != AlertState.None, todo = current == AlertState.ToReview;
         foreach (var (row, height) in new[] { (2, 38), (3, 36), (4, 34) }) evidence.RowStyles[row].Height = alert ? LogicalToDeviceUnits(height) : 0;
+        blockIp.Visible = EventGroup.Address(e) != null;
+        // The third button needs a second line.
+        if (blockIp.Visible) evidence.RowStyles[3].Height = LogicalToDeviceUnits(alert ? 71 : 36);
         why.Text = e.Reason ?? "";
         hints.SetToolTip(why, why.Text);
         review.Visible = ignore.Visible = todo;

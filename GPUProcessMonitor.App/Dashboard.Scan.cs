@@ -42,6 +42,18 @@ public sealed partial class Dashboard
     private Action<string> openLink = address => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
     private Action refreshScan = () => { };
     private LightScan.Result? lastScan;
+    private Task<int>? defenderScan;
+    private bool checking;
+    private string scanStatus = "Defender idle";
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetPackagesByPackageFamily(string family, ref uint count, IntPtr names, ref uint length, IntPtr buffer);
+
+    private static bool StoreInstalled()
+    {
+        uint count = 0, length = 0;
+        return GetPackagesByPackageFamily("Microsoft.WindowsStore_8wekyb3d8bbwe", ref count, IntPtr.Zero, ref length, IntPtr.Zero) == 122 && count > 0;
+    }
 
     private Control ScanScreen()
     {

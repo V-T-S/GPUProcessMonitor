@@ -5,18 +5,16 @@ using static GPUProcessMonitor.App.Theme;
 
 namespace GPUProcessMonitor.App;
 
-// The new window: one left menu, one screen at a time. It shares sampling, history, alerts and
-// process actions with the classic window, which stays available with --classic for now.
+// The window: one left menu, one screen at a time.
 public sealed partial class Dashboard
 {
     internal static readonly string[] ScreenNames = ["Monitor", "Activity & evidence", "Connections", "Compare", "Scan & update", "Rules", "Settings"];
     private readonly Dictionary<string, (Control Page, RoundButton Button)> screens = [];
     private readonly System.Windows.Forms.Panel host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly RoundButton pauseLive = new("Live · Pause"), access = new("");
-    private readonly MetricCard traffic = new("Network", Blue) { Compact = true };
     internal string CurrentScreen { get; private set; } = "";
 
-    private void BuildModern()
+    private void BuildWindow()
     {
         MinimumSize = new(1100, 700);
         ClientSize = new(1340, 930);
@@ -88,11 +86,12 @@ public sealed partial class Dashboard
     }
 
     // Saved choices are read after the controls exist.
-    private void ReadyModern()
+    private void ShowSaved()
     {
         ShowColumnChoice();
         ApplyIcons();
         SyncSettings();
+        if (preferences.StartOnCompare) ShowScreen("Compare");
         ShowTheme();
     }
 
@@ -118,18 +117,18 @@ public sealed partial class Dashboard
     private void ShowPaused()
     {
         pauseLive.Text = sampler.Paused ? "Paused · Resume" : "Live · Pause";
-        if (modern) hints.SetToolTip(pauseLive, sampler.Paused ? "Readings are paused. Activity events are still recorded." : "Pause the readings");
+        hints.SetToolTip(pauseLive, sampler.Paused ? "Readings are paused. Activity events are still recorded." : "Pause the readings");
     }
 
     private void ShowTraffic()
     {
-        if (!modern || snapshot == null) return;
+        if (snapshot == null) return;
         var measured = snapshot.Network.Where(p => p.DownloadBps.HasValue && p.UploadBps.HasValue).ToArray();
-        if (measured.Length == 0) traffic.ShowValue("—", Environment.IsPrivilegedProcess ? "Not available" : "Needs administrator access", null);
+        if (measured.Length == 0) traffic.ShowValue("—", Environment.IsPrivilegedProcess ? "Not available" : "Needs administrator access");
         else
         {
             double down = measured.Sum(p => p.DownloadBps!.Value), up = measured.Sum(p => p.UploadBps!.Value);
-            traffic.ShowValue(ProcessTable.Speed(down + up), $"↓ {ProcessTable.Speed(down)}   ↑ {ProcessTable.Speed(up)}", null);
+            traffic.ShowValue(ProcessTable.Speed(down + up), $"↓ {ProcessTable.Speed(down)}   ↑ {ProcessTable.Speed(up)}");
             hints.SetToolTip(traffic, $"Down {ProcessTable.Speed(down)}\nUp {ProcessTable.Speed(up)}");
         }
     }

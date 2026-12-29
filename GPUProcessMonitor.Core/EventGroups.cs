@@ -18,6 +18,10 @@ public sealed record EventGroup(EventGroup.Identity Key, OperationEvent[] Events
         "TargetFilename", "TargetObject", "ObjectName", "FileName", "KeyName", "ImageLoaded", "QueryName", "ServiceName"];
 
     /// <summary>What the operation was about, taken from the recorded evidence. For display only.</summary>
+    /// <returns>The address on the other side, if the event names one that can be blocked.</returns>
+    public static string? Address(OperationEvent e) => e.Category == OperationCategory.Network && System.Net.IPAddress.TryParse(Target(e), out var ip)
+        && !System.Net.IPAddress.IsLoopback(ip) && !ip.Equals(System.Net.IPAddress.Any) && !ip.Equals(System.Net.IPAddress.IPv6Any) ? ip.ToString() : null;
+
     public static string? Target(OperationEvent e)
     {
         var fields = e.Evidence.Split("; ").Select(part => part.Split('=', 2)).Where(p => p.Length == 2 && p[1].Length > 0)

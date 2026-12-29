@@ -10,7 +10,7 @@ internal sealed partial class TrafficMap
 
     private void SyncRotationOptions()
     {
-        rotationOptions.Text=(links==null?"":"Rotation options: ")+$"{40d/lapSeconds:0.##}× ▾";
+        rotationOptions.Text="Rotation options: "+$"{40d/lapSeconds:0.##}× ▾";
         rotationOptions.AccessibleDescription=$"{lapSeconds} seconds per revolution, {(westward?"west":"east")}";
         foreach(var update in rotationChecks) update();
     }
@@ -19,7 +19,7 @@ internal sealed partial class TrafficMap
     {
         rotationOptions.AccessibleName="Rotation options";
         var menu=new ContextMenuStrip { ShowImageMargin=false,ShowCheckMargin=true,
-            Renderer=new Dashboard.LayoutRenderer() };
+            Renderer=new MenuRenderer() };
         rotationOptions.ContextMenuStrip=menu;
         rotation.ContextMenuStrip=menu;
         Disposed+=(_,_)=>menu.Dispose();

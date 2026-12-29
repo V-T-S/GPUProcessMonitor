@@ -19,9 +19,9 @@ public sealed partial class Dashboard
     {
         var scroll = new System.Windows.Forms.Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
         ThemedGrid.DarkScroll(scroll);
-        var page = Theme.Layout([-1], 44, 162, 326, 84, 124, 86);
+        var page = Theme.Layout([-1], 44, 162, 326, 122, 124, 124);
         page.Dock = DockStyle.Top;
-        page.Height = LogicalToDeviceUnits(826);
+        page.Height = LogicalToDeviceUnits(902);
         page.Controls.Add(Label("Settings", 17, true));
         FlowLayoutPanel Section(string title, params float[] rest)
         {
@@ -46,19 +46,28 @@ public sealed partial class Dashboard
         note.ForeColor = Soft;
         look.Parent!.Controls.Add(note);
         page.Controls.Add(UpdatesCard());
-        Section("Startup and tray").Controls.Add(traySwitch);
+        var start = Section("Startup and tray");
+        start.Controls.Add(traySwitch);
+        start.SetFlowBreak(traySwitch, true);
+        start.Controls.Add(new System.Windows.Forms.Label { Text = "Start on", AutoSize = true, ForeColor = Ink, Font = Face(10), Margin = new(2, 7, 8, 0) });
+        startList.Anchor = AnchorStyles.Left;
+        startList.Width = LogicalToDeviceUnits(150);
+        start.Controls.Add(startList);
         var record = Section("Recording");
         record.Controls.Add(logSwitch);
         record.Controls.Add(mapSwitch);
         record.SetFlowBreak(mapSwitch, true);
         record.Controls.Add(new RoundButton("Open network logs", OpenLogs) { AutoSize = true });
-        var app = Section("App");
+        var app = Section("Layouts and app");
+        AddLayoutChoices(app);
+        app.SetFlowBreak(app.Controls[^1], true);
         if (!Installation.RunsFromTarget) app.Controls.Add(new RoundButton(Installation.Installed ? "Replace the installed copy…" : "Install in Program Files…", InstallApp) { AutoSize = true });
         else app.Controls.Add(new RoundButton("Uninstall…", () => { if (AskUninstall() == 0) Close(); }) { AutoSize = true });
         app.Controls.Add(new RoundButton("Counter diagnostics", ShowDiagnostics) { AutoSize = true });
         iconSwitch.CheckedChanged += (_, _) => { if (Save(preferences with { ShowIcons = iconSwitch.Checked })) ApplyIcons(); };
         traySwitch.CheckedChanged += (_, _) => Save(preferences with { TrayOnMinimize = traySwitch.Checked });
         logSwitch.CheckedChanged += (_, _) => Save(preferences with { LogNetwork = logSwitch.Checked });
+        startList.SelectedIndexChanged += (_, _) => Save(preferences with { StartOnCompare = startList.SelectedIndex == 1 });
         mapSwitch.CheckedChanged += (_, _) => Save(preferences with { MapHistory = mapSwitch.Checked });
         scroll.Controls.Add(page);
         return scroll;
@@ -79,6 +88,7 @@ public sealed partial class Dashboard
         traySwitch.Checked = preferences.TrayOnMinimize;
         logSwitch.Checked = preferences.LogNetwork;
         mapSwitch.Checked = preferences.MapHistory;
+        startList.SelectedIndex = preferences.StartOnCompare ? 1 : 0;
         syncing = false;
         showUpdate();
     }
@@ -109,7 +119,6 @@ public sealed partial class Dashboard
         }
         Update(this);
         foreach (var other in OwnedForms) Update(other);
-        if (!modern) return;
         selectedHead!.ColumnStyles[0].Width = Theme.ShowIcons ? LogicalToDeviceUnits(28) : 0;
         if (suggestions != null) ShowSuggestions();
     }

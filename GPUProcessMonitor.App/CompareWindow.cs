@@ -35,7 +35,7 @@ internal sealed partial class CompareWindow : Form
     private readonly PanelSurface split = new(false), cards = new(true);
     private readonly ComboBox preset = Combo("Panels", "GPU + network", "CPU + disk", "CPU, RAM, disk, GPU", "All 8 panels", "Custom");
     private readonly bool[] active = new bool[8];
-    private readonly Button four = Theme.Button("Four tables"), one = Theme.Button("One table");
+    private readonly RoundButton four = Theme.Button("Four tables"), one = Theme.Button("One table");
     private Snapshot? current;
     private Adapter? adapter;
     private ProcessKey? selection;
@@ -45,23 +45,12 @@ internal sealed partial class CompareWindow : Form
     private readonly Button inspect = Theme.Button("Details…");
     private Entry? chosen;
     private readonly Action<string> showPeers;
-    private readonly Action<ProcessKey?>? activity;
     private void Connections(Entry entry) => showPeers($"pid:{entry.Key.Pid}");
-    // Set when this is a screen of the new window: details open in that window too.
-    private readonly Action<Entry>? openDetails;
-    private void Inspect(Entry entry)
-    {
-        if (openDetails != null) { openDetails(entry); return; }
-        var dialog = new ProcessDetails(entry, current?.Timestamp, Connections, activity);
-        if (Owner?.ShowInTaskbar == false) { dialog.StartPosition = FormStartPosition.Manual; dialog.Location = Location; }
-        dialog.Show(TopLevelControl as Form ?? this);
-    }
-
-    public CompareWindow(Queue<Overview> history, Action<string> showPeers, bool remember, Action<ProcessKey?> showMap, bool embedded = false, Action<ProcessKey?>? activity = null, Action<Entry>? openDetails = null)
+    private readonly Action<Entry> openDetails;
+    public CompareWindow(Queue<Overview> history, Action<string> showPeers, bool remember, Action<ProcessKey?> showMap, Action<Entry> openDetails)
     {
         this.history = history;
         this.showPeers = showPeers;
-        this.activity = activity;
         this.openDetails = openDetails;
         HandleCreated += (_, _) => icons ??= new IconCache(this);
         Disposed += (_, _) => icons?.Dispose();
@@ -69,14 +58,12 @@ internal sealed partial class CompareWindow : Form
         Font = Face(10);
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Background;
-        StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new(1020, 590);
-        ClientSize = new(Math.Min(1560, (Screen.PrimaryScreen?.WorkingArea.Width ?? 1440) - 40), 720);
+        ClientSize = new(1100, 720);
         var layout = Theme.Layout([-1], 48, 202, 10, 48, -1, 30);
         layout.Padding = new(10, 4, 10, 4);
         Controls.Add(layout);
         var top = Theme.Layout([152,-1,140,208,110], -1);
-        top.Controls.Add(Grip = Theme.Label(embedded && openDetails == null ? "⠿ Resources" : "Compare", embedded && openDetails == null ? 15 : 17, true));
+        top.Controls.Add(Theme.Label("Compare", 17, true));
         top.Controls.Add(device);
         var customize = Theme.Button("Choose panels…");
         top.Controls.Add(customize);
@@ -87,15 +74,15 @@ internal sealed partial class CompareWindow : Form
         var divider = new System.Windows.Forms.Panel { Cursor = Cursors.HSplit, Dock = DockStyle.Fill,
             Margin = Padding.Empty, AccessibleName = "Resize charts and tables" };
         layout.Controls.Add(divider);
-        var tools = Theme.Layout(embedded ? [105,103,90,89,90,-1,155,180] : [120,110,100,96,112,-1,147,196], -1);
+        var tools = Theme.Layout([105,103,90,89,90,-1,155,180], -1);
         tools.Controls.Add(Theme.Label("Processes", 13, true));
         tools.Controls.Add(four);
         tools.Controls.Add(one);
         inspect.Enabled = false;
-        inspect.Click += (_, _) => { if (chosen != null) Inspect(chosen); };
+        inspect.Click += (_, _) => { if (chosen != null) openDetails(chosen); };
         tools.Controls.Add(inspect);
-        var map = Theme.Button(embedded ? "Map" : "World map");
-        map.Click += (_, _) => showMap(embedded && chosen?.Key.Verified == true ? chosen.Key : null);
+        var map = Theme.Button("Map");
+        map.Click += (_, _) => showMap(chosen?.Key.Verified == true ? chosen.Key : null);
         tools.Controls.Add(map);
         tools.Controls.Add(Theme.Label("Name, PID, IP or DNS", 9), 6, 0);
         tools.Controls.Add(search, 7, 0);
@@ -130,18 +117,17 @@ internal sealed partial class CompareWindow : Form
             var caption = Theme.Label("   " + names[i] + (i == 1 ? " (MiB)" : ""), 10, true);
             Theme.TraceLabel(caption,i,colors[i]);
             section.Controls.Add(caption);
-            section.Controls.Add(tables[i] = new Ranking(i, Choose, Inspect, Connections, showMap, path => icons?.Get(path)));
+            section.Controls.Add(tables[i] = new Ranking(i, Choose, openDetails, Connections, showMap, path => icons?.Get(path)));
             cards.Register(i, card, title);
             split.Register(i, section, caption);
         }
-        host.Controls.Add(tables[8] = new Ranking(8, Choose, Inspect, Connections, showMap, path => icons?.Get(path)));
-        ConfigureLayout(layout, divider, customize, names, panels, remember, embedded);
+        host.Controls.Add(tables[8] = new Ranking(8, Choose, openDetails, Connections, showMap, path => icons?.Get(path)));
+        ConfigureLayout(layout, divider, customize, names, panels, remember);
         four.Click += (_, _) => Mode(false);
         one.Click += (_, _) => Mode(true);
         search.TextChanged += (_, _) => RefreshRows();
         range.SelectedIndexChanged += (_, _) => Plot();
         Mode(combined);
-        if (!embedded) Shown += (_, _) => Theme.DarkTitle(this);
     }
 
     public void ShowAllPanels()
@@ -155,8 +141,8 @@ internal sealed partial class CompareWindow : Form
         combined = single;
         split.Visible = !single;
         tables[8].Visible = single;
-        four.ForeColor = single ? Soft : Mint;
-        one.ForeColor = single ? Mint : Soft;
+        four.Active = !single;
+        one.Active = single;
         RefreshRows();
     }
 
@@ -212,7 +198,7 @@ internal sealed partial class CompareWindow : Form
         if (values?[0] == null && data.NetworkStatus.StartsWith("Network rates need elevated", StringComparison.Ordinal))
         {
             totals[0].Text = "Rates unavailable";
-            details[0].Text = openDetails != null ? "Needs administrator access" : "Choose Enable rates… on the dashboard";
+            details[0].Text = "Needs administrator access";
         }
         totals[1].Text = GiB(gpu?.Dedicated);
         details[1].Text = $"of {GiB(gpu?.Device.DedicatedCapacity)}   •   Shared {GiB(gpu?.Shared)}";

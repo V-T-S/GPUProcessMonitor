@@ -260,7 +260,7 @@ internal sealed class RulesScreen : TableLayoutPanel
     private Control WatchPage()
     {
         var content = new Card([-1], -1, 38) { Margin = Padding.Empty };
-        var editor = new MonitoringOptions(links.Options(), lists: false);
+        var editor = new MonitoringOptions(links.Options());
         content.Controls.Add(editor);
         var foot = Theme.Layout([-1, 130], -1);
         var saved = Label("", 9.5f);

@@ -17,10 +17,10 @@ internal sealed class ProcessTable : ThemedGrid
         SortChanged?.Invoke();
         if (network.Expanded(p) && index < RowCount && Rows[index].Displayed) FirstDisplayedScrollingRowIndex = index;
     }
-    // Engine, Shared and TCP are optional in the new window. The classic window shows every column.
+    // Engine, Shared and TCP are optional.
     public static readonly (int Column, string Name)[] Optional = [(3, "Engine"), (5, "Shared memory"), (6, "TCP connections")];
     private int hidden;
-    // The side panel leaves less room in the new window.
+    // The side panel leaves less room.
     public bool Narrow;
     public event Action? IconLoaded;
     public Bitmap? IconFor(string? path) => icons?.Get(path);

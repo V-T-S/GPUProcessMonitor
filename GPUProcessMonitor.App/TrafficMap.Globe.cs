@@ -4,8 +4,7 @@ namespace GPUProcessMonitor.App;
 
 internal sealed partial class TrafficMap
 {
-    internal Label Grip { get; private set; } = null!;
-    internal sealed record View(bool Globe=false,float Zoom=1,float X=0,float Y=14,float Ratio=.625f,ColumnLayout? Columns=null,bool Rotating=false,
+    internal sealed record View(bool Globe=false,float Zoom=1,float X=0,float Y=14,bool Rotating=false,
         int LapSeconds=40,bool Westward=false,int StartMode=0,bool SpinOnExpand=false);
     internal Func<View> ReadView = null!;
     internal Action<View> RestoreView = null!;
@@ -15,7 +14,7 @@ internal sealed partial class TrafficMap
         private const float Rad = MathF.PI / 180;
         private float Radius => Math.Max(1,Math.Min(Width-20,Height-48)*.49f*scale);
         public bool Globe { get; private set; }
-        public View ReadView(float ratio) => new(Globe,scale,center.X,center.Y,ratio);
+        public View ReadView() => new(Globe,scale,center.X,center.Y);
         public void Restore(View v)
         {
             Globe = v.Globe;

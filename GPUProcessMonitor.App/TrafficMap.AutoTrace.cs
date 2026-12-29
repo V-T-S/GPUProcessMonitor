@@ -6,7 +6,6 @@ internal sealed partial class TrafficMap
 {
     private readonly CheckBox autoTrace=new(){Text="Auto trace all",Dock=DockStyle.Fill,
         FlatStyle=FlatStyle.Flat,ForeColor=Theme.Mint,AccessibleName="Auto trace all active connections"};
-    private readonly Button routeDetails=Theme.Button("Hop details");
     private sealed record PathView(string Process,ProcessKey Key,string Ip,Color Color,RouteHop[] Hops,string State);
     private sealed class PathCache
     {
@@ -20,8 +19,7 @@ internal sealed partial class TrafficMap
     private readonly Dictionary<(ProcessKey Key,string Ip),(string Name,long Last)> owners=[];
     private readonly System.Windows.Forms.Timer traceTimer=new(){Interval=500};
     private CancellationTokenSource? autoRun;
-    private int nextColor,hopReplies;
-    private Form? hopWindow;
+    private int nextColor;
     private Action? refreshDetails;
 
     private void SetupAutoTrace()
@@ -32,9 +30,7 @@ internal sealed partial class TrafficMap
             {
                 ClearTrace();
                 if(country!=null) SelectCountry(null);
-                if(links==null) ShowProcess(null);
                 autoRun=new();
-                routeDetails.Visible=true;
                 SetTraceVisibility(true);
                 if(!canvas.Motion) resumeMotion?.Invoke();
                 RefreshLinks();
@@ -43,14 +39,7 @@ internal sealed partial class TrafficMap
             }
             else StopRoutes();
         };
-        routeDetails.Visible=false;
-        routeDetails.Click+=(_,_)=>ShowHops();
         Disposed+=(_,_)=>{ StopRoutes(); traceTimer.Dispose(); };
-        grid.CellFormatting+=(_,e)=>{
-            if(autoRun!=null && e.ColumnIndex==0 && e.RowIndex>=0 && e.RowIndex<rows.Length &&
-               colors.TryGetValue(rows[e.RowIndex].Key,out var color) && e.CellStyle!=null)
-                e.CellStyle.ForeColor=color;
-        };
     }
 
     private void StopRoutes()
@@ -60,13 +49,10 @@ internal sealed partial class TrafficMap
         autoRun?.Dispose();
         autoRun=null;
         paths.Clear(); owners.Clear(); colors.Clear(); nextColor=0;
-        if(hopWindow is {IsDisposed:false}) hopWindow.Close();
         if(IsDisposed || Disposing) return;
-        routeDetails.Visible=false;
         SetTraceVisibility(false);
         canvas.SetPaths(null);
         refreshDetails?.Invoke();
-        grid.Invalidate();
     }
 
     private Color ProcessColor(ProcessKey key)
@@ -147,7 +133,6 @@ internal sealed partial class TrafficMap
         {
             await CollectRoute(address,geography,hop=>{
                 fresh.Add(hop);
-                hopReplies++;
                 if(first) { path.Hops=fresh.ToArray(); PublishPaths(); }
             },token);
             if(token.IsCancellationRequested) return;
@@ -165,45 +150,5 @@ internal sealed partial class TrafficMap
             path.Next=Environment.TickCount64+120000;
             if(!token.IsCancellationRequested) PublishPaths();
         }
-    }
-
-    private void ShowHops()
-    {
-        if(hopWindow!=null) { hopWindow.Activate(); return; }
-        var form=hopWindow=new Form { Text="Active routes   /   Hop details",BackColor=Theme.Background,
-            ForeColor=Theme.Ink,Size=new(960,540),StartPosition=FormStartPosition.CenterParent,Font=Theme.Face(10) };
-        var table=new ThemedGrid { Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,
-            AllowUserToDeleteRows=false,RowHeadersVisible=false,BackgroundColor=Theme.Panel,
-            EnableHeadersVisualStyles=false,GridColor=Theme.Line,BorderStyle=BorderStyle.None,
-            ColumnHeadersDefaultCellStyle=new(){BackColor=Theme.Raised,ForeColor=Theme.Ink},
-            DefaultCellStyle=new(){BackColor=Theme.Panel,ForeColor=Theme.Ink,SelectionBackColor=Theme.Selected},
-            AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,VirtualMode=true };
-        foreach(var title in new[]{"Process","PID","Destination","Hop","Responder","Time","Country estimate","Status"})
-        {
-            int i=table.Columns.Add(title,title);
-            table.Columns[i].SortMode=DataGridViewColumnSortMode.NotSortable;
-            table.Columns[i].FillWeight=i is 1 or 3?46:i is 2 or 4?150:105;
-        }
-        (PathView Path,RouteHop? Hop)[] items=[];
-        table.CellValueNeeded+=(_,e)=>{
-            if(e.RowIndex<0 || e.RowIndex>=items.Length) return;
-            var (p,h)=items[e.RowIndex];
-            e.Value=e.ColumnIndex switch {0=>p.Process,1=>p.Key.Pid,2=>p.Ip,3=>h?.Number,4=>h?.Address,
-                5=>h?.Time,6=>h?.Place?.Name??"—",_=>p.State};
-        };
-        table.CellFormatting+=(_,e)=>{
-            if(e.RowIndex>=0 && e.RowIndex<items.Length && e.ColumnIndex==0 && e.CellStyle!=null)
-                e.CellStyle.ForeColor=items[e.RowIndex].Path.Color;
-        };
-        refreshDetails=()=>{
-            items=(canvas.Paths??[]).SelectMany(p=>p.Hops.Cast<RouteHop?>().DefaultIfEmpty().Select(h=>(p,h))).ToArray();
-            if(table.RowCount!=items.Length) table.RowCount=items.Length;
-            table.Invalidate();
-        };
-        form.Controls.Add(table);
-        form.Shown+=(_,_)=>Theme.DarkTitle(form);
-        form.FormClosed+=(_,_)=>{ hopWindow=null; refreshDetails=null; };
-        refreshDetails();
-        form.Show((Form)canvas.TopLevelControl!);
     }
 }

@@ -53,11 +53,11 @@ internal sealed class ProcessDetails : Form
                     $"{p.Protocol}    {p.Ip}    port {p.Port}     •     DNS candidates   {p.DnsCandidates ?? "—"}\r\n" +
                     $"Down   {ProcessTable.Speed(p.DownloadBps)}       Up   {ProcessTable.Speed(p.UploadBps)}"))
         ];
-        Button[] buttons = [Theme.Button("Overview"), Theme.Button("GPU engines"), Theme.Button("Endpoints")];
+        RoundButton[] buttons = [Theme.Button("Overview"), Theme.Button("GPU engines"), Theme.Button("Endpoints")];
         void SelectPage(int page)
         {
             content.Text = pages[page];
-            for (int i = 0; i < buttons.Length; i++) buttons[i].ForeColor = i == page ? Mint : Ink;
+            for (int i = 0; i < buttons.Length; i++) buttons[i].Active = i == page;
         }
         foreach (var button in buttons)
         {
